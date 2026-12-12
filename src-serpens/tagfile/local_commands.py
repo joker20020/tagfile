@@ -4,9 +4,10 @@ from uuid import UUID, uuid5
 from .catalog.schema import Catalog
 from .catalog.tags import smart_tag
 from .workspace.records import read_json
+from .workspace.transfer import transfer_entry
 
 
-def register_local(command, require_workspace, jobs, pick_external, device_dir):
+def register_local(command, require_workspace, jobs, pick_external, device_dir, require_workspaces):
     personal = Catalog(device_dir)
     personal_lock = RLock()
 
@@ -116,6 +117,23 @@ def register_local(command, require_workspace, jobs, pick_external, device_dir):
     @command("entries.trash", "workspace:read", workspaceId=str)
     def trash(*, scope, workspaceId, context):
         return require_workspace(context, workspaceId).files.trash()
+
+    @command("entries.transfer", "workspace:edit", workspaceId=str, destinationWorkspaceId=str,
+             entryId=str, directory=str, action=str, operationId=str)
+    def transfer(*, scope, workspaceId, destinationWorkspaceId, entryId, directory, action, operationId, context):
+        if action not in {"copy", "move"} or workspaceId == destinationWorkspaceId:
+            raise ValueError("请选择另一个工作空间及复制或移动操作")
+        operation = str(UUID(operationId))
+        source, destination = require_workspaces(context, workspaceId, destinationWorkspaceId)
+
+        def notify(job):
+            if context.app and job["status"] == "completed":
+                for identity in (workspaceId, destinationWorkspaceId):
+                    context.app.emit("workspace.changed", {"scope": "active", "workspaceId": identity})
+
+        return jobs.submit(destinationWorkspaceId, action, lambda progress: transfer_entry(
+            source, destination, entryId, directory, action, operation, progress,
+        ), notify=notify)
 
     @command("links.choose", "workspace:edit", workspaceId=str, directory=str, kind=str, entryId=str,
              operationId=str)

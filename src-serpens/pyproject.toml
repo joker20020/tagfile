@@ -5,6 +5,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "serpens",
     "agentscope>=2.0.10,<2.1",
+    "av>=19,<20",
     "keyring>=25",
     "mgrs>=1.5",
     "openlocationcode>=1.0",

@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from .extract import IMAGE_EXTENSIONS, TEXT_EXTENSIONS, ExtractionError, content_digest, extract, image_preview
 from .providers import ProviderError, Providers, Suggestions, request_suggestions, test_connection
 from .review import Review, _entry_revision, field_revision, fingerprint
+from .video import SAMPLER_VERSION, VIDEO_FORMATS, normalize_clip, probe_video
 from ..workspace.records import read_json, write_json
 
 
@@ -164,8 +165,32 @@ class AnalysisService:
             raise PermissionError("该目录或外部链接尚未授权使用当前模型。")
         return bool(allowed and rule.get("autoWrite"))
 
-    def preview(self, workspace_id, entry_ids, directory_id=None):
+    def video_info(self, workspace_id, entry_id):
         store = self.registry.store(workspace_id)
+        try:
+            with self.lock, store._lock:
+                _, path = self._target(store, entry_id)
+        except PermissionError:
+            return None
+        return probe_video(path) if path.suffix.casefold() in VIDEO_FORMATS and path.is_file() else None
+
+    @staticmethod
+    def _clip_selection(clip, entry_ids, directory_id):
+        clip = normalize_clip(clip)
+        if clip is not None and (len(entry_ids) != 1 or directory_id is not None):
+            raise ValueError("请单独选择一个视频来指定分析片段。")
+        return clip
+
+    @staticmethod
+    def _approval(extraction, revision, schema, config):
+        approved = (extraction.digest, revision, field_revision(schema), config.version)
+        if "clip" in extraction.coverage:
+            return approved + (fingerprint(extraction.images),)
+        return approved
+
+    def preview(self, workspace_id, entry_ids, directory_id=None, *, clip=None):
+        store = self.registry.store(workspace_id)
+        clip = self._clip_selection(clip, entry_ids, directory_id)
         ids = self._manifest(store, entry_ids, directory_id)
         rows = []
         approved = {}
@@ -175,11 +200,11 @@ class AnalysisService:
                     entry, path = self._target(store, entry_id)
                     schema = store.catalog.read()
                     rule = self._rule_for(store, entry)
-                extraction = extract(path)
+                extraction = extract(path, clip=clip)
                 config = self.providers.config(extraction.role)
                 self._check_model_permission(entry, rule, config, False)
                 fields = self._allowed(schema)["allowedFields"]
-                approved[entry_id] = (extraction.digest, _entry_revision(entry), field_revision(schema), config.version)
+                approved[entry_id] = self._approval(extraction, _entry_revision(entry), schema, config)
                 rows.append({"entryId": entry_id, "path": entry["path"], "role": config.role, "model": config.model,
                              "endpoint": config.endpoint, "fields": fields,
                              "coverage": extraction.coverage, "segments": extraction.segments,
@@ -190,7 +215,7 @@ class AnalysisService:
         if approved:
             token = str(uuid4())
             with self.lock:
-                self.previews[token] = ((workspace_id, directory_id, frozenset(entry_ids)), approved)
+                self.previews[token] = ((workspace_id, directory_id, frozenset(entry_ids), clip), approved)
                 if len(self.previews) > 64:
                     self.previews.popitem(last=False)
         return {"token": token, "entries": rows}
@@ -202,22 +227,26 @@ class AnalysisService:
     def review(self, workspace_id, suggestion_id, action, value=None):
         return self.review_store.decision(self.registry.store(workspace_id), suggestion_id, action, value)
 
-    def analyze(self, workspace_id, entry_ids, notify=None, *, directory_id=None, background=False, preview_token=None):
+    def analyze(self, workspace_id, entry_ids, notify=None, *, directory_id=None, background=False, preview_token=None,
+                clip=None):
         store = self.registry.store(workspace_id)
+        clip = self._clip_selection(clip, entry_ids, directory_id)
+        if clip is not None and (background or preview_token is None):
+            raise PermissionError("视频分析需要先选择片段并确认预览。")
         if background and directory_id is not None and not self._rules(workspace_id).get(directory_id, {}).get("background"):
             raise PermissionError("此目录未授权后台分析。")
         approved = {}
         if preview_token is not None:
             with self.lock:
                 preview = self.previews.get(preview_token)
-                if preview is None or preview[0] != (workspace_id, directory_id, frozenset(entry_ids)):
+                if preview is None or preview[0] != (workspace_id, directory_id, frozenset(entry_ids), clip):
                     raise PermissionError("预览与当前分析范围不一致，请重新预览。")
                 approved = preview[1]
             ids = list(approved)
         else:
             ids = self._manifest(store, entry_ids, directory_id)
         versions = self.providers.versions()
-        batch = (workspace_id, tuple(sorted(ids)), tuple(sorted(versions.items())), background, fingerprint(approved))
+        batch = (workspace_id, tuple(sorted(ids)), tuple(sorted(versions.items())), background, fingerprint(approved), clip)
 
         def work(progress):
             try:
@@ -228,7 +257,7 @@ class AnalysisService:
 
                     check()
                     try:
-                        result = self._analyze_one(store, entry_id, versions, background, check, approved.get(entry_id))
+                        result = self._analyze_one(store, entry_id, versions, background, check, approved.get(entry_id), clip)
                     except (OSError, KeyError, ValueError) as error:
                         result = {"entryId": entry_id, "status": "failed", "error": str(error)}
                     results.append(result)
@@ -248,7 +277,7 @@ class AnalysisService:
             self.active[batch] = job
             return job
 
-    def _analyze_one(self, store, entry_id, versions, background, check, approved):
+    def _analyze_one(self, store, entry_id, versions, background, check, approved, clip):
         with self.lock, store._lock:
             entry, path = self._target(store, entry_id)
             rule = self._rule_for(store, entry)
@@ -256,15 +285,19 @@ class AnalysisService:
                 raise PermissionError("此目录未授权后台分析。")
             schema = store.catalog.read()
             snapshot = _entry_revision(entry)
-        extraction = extract(path)
+        extraction = extract(path, clip=clip)
+        check()
         if extraction.role not in versions:
             raise ProviderError("发起分析时尚未配置适用的模型。")
         config = self.providers.config(extraction.role, versions[extraction.role])
-        if approved is not None and approved != (extraction.digest, snapshot, field_revision(schema), config.version):
+        if approved is not None and approved != self._approval(extraction, snapshot, schema, config):
             return {"entryId": entry_id, "status": "stale", "error": "预览后文件或模型配置已改变，请重新预览。"}
         self._check_model_permission(entry, rule, config, background)
-        source_key = fingerprint([store.workspace_id, entry_id, extraction.digest, config.role,
-                                  config.endpoint, config.model, TEMPLATE_VERSION, field_revision(schema)])
+        source_parts = [store.workspace_id, entry_id, extraction.digest, config.role, config.endpoint,
+                        config.model, TEMPLATE_VERSION, field_revision(schema)]
+        if clip is not None:
+            source_parts.extend((SAMPLER_VERSION, clip))
+        source_key = fingerprint(source_parts)
         key = fingerprint([source_key, config.version])
         lock = self.analysis_locks[int(key[:4], 16) % len(self.analysis_locks)]
         while not lock.acquire(timeout=0.2):
@@ -278,6 +311,8 @@ class AnalysisService:
         entry_id = entry["id"]
         source = {"kind": "ai", "model": config.model, "role": config.role, "digest": extraction.digest,
                   "analysisKey": source_key, "schemaVersion": field_revision(schema)}
+        if "clip" in extraction.coverage:
+            source["clip"] = extraction.coverage["clip"]
         with self.lock, store._lock:
             fresh, path = self._target(store, entry_id)
             rule = self._rule_for(store, fresh)

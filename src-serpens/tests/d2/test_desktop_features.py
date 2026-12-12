@@ -64,14 +64,14 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
             click('.el-select-dropdown__item', label)
 
         click('[data-pane="left"] .entry-button', "archive.taglink", "dblclick")
-        click('[aria-label="外部目录内容"] button.linked-entry', "trip/", "dblclick")
-        click('[aria-label="外部目录内容"] button.linked-entry', "外部记录.txt", "dblclick")
+        click('[data-pane="left"] .entry-button[data-entry-path="archive.taglink/trip"]', "trip", "dblclick")
+        host.wait(lambda: window.evaluate('document.querySelector(\'[data-pane="left"] .pane-breadcrumb\')?.textContent.includes("trip")'),
+                  "linked directory is shown as a relative breadcrumb in the file pane")
+        assert not window.evaluate('Boolean(document.querySelector(".entry-panel"))')
+        click('[data-pane="left"] .entry-button[data-entry-path="archive.taglink/trip/外部记录.txt"]', "外部记录.txt", "dblclick")
         host.wait(lambda: opened == [external / "trip" / "外部记录.txt"], "double-click opens the original file")
         assert not (folder / "archive").exists()
-        click('[aria-label="外部目录内容"] button', "外部记录.txt")
-        host.wait(lambda: window.evaluate('document.querySelector("pre")?.textContent.includes("应用内探索")'),
-                  "external file preview")
-        close_inspector()
+        click('[data-pane="left"] .pane-breadcrumb .el-button', "space")
         click('[data-pane="left"] .entry-button', "photos.txt")
         inspect()
 

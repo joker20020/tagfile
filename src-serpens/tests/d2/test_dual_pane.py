@@ -103,8 +103,11 @@ def test_dual_pane_copies_in_both_directions_and_opens_a_bottom_panel(mode, tmp_
         host.wait(lambda: window.evaluate('document.querySelector(".entry-panel")?.textContent.includes("跟进")'),
                   "details in the bottom panel")
         host.wait(lambda: window.evaluate(
-            'document.querySelector(".file-view").getBoundingClientRect().bottom <= document.querySelector(".entry-panel").getBoundingClientRect().top + 1'
-        ), "the bottom panel has its own layout space")
+            'document.querySelector(".entry-panel").getBoundingClientRect().top - document.querySelector(".file-view").getBoundingClientRect().bottom >= 8'
+        ), "a visible gutter separates the file view and bottom panel")
+        assert window.evaluate(
+            'document.querySelector(\'[data-pane="right"]\').getBoundingClientRect().left - document.querySelector(\'[data-pane="left"]\').getBoundingClientRect().right >= 8'
+        )
         interact('.entry-panel [aria-label="关闭底部面板"]')
         host.wait(lambda: not has(".entry-panel"), "dismiss the bottom panel")
         interact('.dual-toggle')
@@ -231,3 +234,76 @@ def test_file_context_menu_and_sidebar(mode, tmp_path):
         host.wait(lambda: window.evaluate('[...document.querySelectorAll(".el-dialog")].some(node => node.textContent.includes("回收区为空"))'),
                   "the permanently deleted record is gone")
         assert (root / "计划.txt").is_file()
+
+
+@pytest.mark.parametrize("mode", ["brownfield", "isolation"])
+@pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
+def test_panes_open_different_workspaces_and_transfer_entries(mode, tmp_path):
+    from serpens.host.windows import WindowsApp
+
+    loader = os.environ.get("SERPENS_WEBVIEW2_LOADER")
+    if not loader:
+        pytest.skip("Set SERPENS_WEBVIEW2_LOADER for real WebView2 tests")
+    left, right = tmp_path / "项目甲", tmp_path / "项目乙"
+    left.mkdir()
+    right.mkdir()
+    (left / "资料.txt").write_text("左栏", encoding="utf-8")
+    (right / "回执.txt").write_text("右栏", encoding="utf-8")
+    device = tmp_path / "device"
+    registry = WorkspaceRegistry(device)
+    right_store = registry.store(registry.open(right).id)
+    left_store = registry.store(registry.open(left).id)
+    [entry] = left_store.list_entries("", 0, 10)["entries"]
+    left_store.tag(entry["id"], "保留标签", str(uuid4()), entry["revision"])
+    app = create_app(device_dir=device)
+    project = Path(__file__).resolve().parents[2]
+
+    with WindowsApp(Path(loader), project, tmp_path / "webview", mode,
+                    commands=app.commands, topics=app.topics, visible=True) as host:
+        window = host.windows["main"]
+
+        def visible(selector):
+            return window.evaluate(f"Boolean(document.querySelector({json.dumps(selector)})?.getClientRects().length)")
+
+        def click(selector):
+            window.evaluate(f"document.querySelector({json.dumps(selector)}).click(); null")
+
+        def choose_right():
+            return window.evaluate('''(() => {
+              const option = [...document.querySelectorAll(".el-select-dropdown__item")]
+                .find(node => node.textContent.trim() === "项目乙" && node.getClientRects().length);
+              if (!option) return false;
+              option.click();
+              return true;
+            })()''')
+
+        left_item = '[data-pane="left"] [data-entry-path="资料.txt"]'
+        right_item = '[data-pane="right"] [data-entry-path="回执.txt"]'
+        host.wait(lambda: visible(left_item) and visible('[aria-label="右栏工作空间"]'), "both workspace selectors")
+        host.wait(lambda: window.evaluate('document.querySelector(".file-view").getAttribute("aria-busy") === "false"'),
+                  "workspace initialization complete")
+        click('[data-pane="right"] .pane-workspace .el-select__wrapper')
+        host.wait(choose_right, "select a different workspace in the right pane")
+        host.wait(lambda: visible(right_item), "right pane displays project B")
+        host.wait(lambda: window.evaluate('document.querySelector(".file-view").getAttribute("aria-busy") === "false"'),
+                  "right workspace finished loading")
+        assert visible(left_item)
+        click(left_item)
+        click('[data-pane="left"] [aria-label="复制到另一栏"]')
+        host.wait(lambda: visible('[data-pane="right"] [data-entry-path="资料.txt"]'), "copied entry appears in project B")
+        assert (left / "资料.txt").read_text(encoding="utf-8") == (right / "资料.txt").read_text(encoding="utf-8")
+        assert right_store.list_entries("", 0, 10, "+保留标签")["entries"][0]["name"] == "资料.txt"
+
+        def invoke_menu(selector, action):
+            window.evaluate(f'''document.querySelector({json.dumps(selector)}).dispatchEvent(new MouseEvent(
+                'contextmenu', {{bubbles: true, cancelable: true, clientX: 240, clientY: 250}}
+                )); null''')
+            item = f'.file-context-menu [data-file-command="{action}"]'
+            host.wait(lambda: visible(item), f"context menu action {action}")
+            click(item)
+
+        invoke_menu(right_item, "cut")
+        invoke_menu('[data-pane="left"] .pane-content', "paste")
+        host.wait(lambda: visible('[data-pane="left"] [data-entry-path="回执.txt"]') and not (right / "回执.txt").exists(),
+                  "cut and paste moves the file into project A")
+        assert (left / "回执.txt").read_text(encoding="utf-8") == "右栏"

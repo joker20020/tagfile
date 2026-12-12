@@ -21,7 +21,9 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
     watcher = WorkspaceWatch()
     app.event("workspace.changed", permission="workspace:read", scope="scope")
     views = WeakKeyDictionary()
+    pane_views = WeakKeyDictionary()
     local_view = None
+    local_panes = None
 
     def current(context):
         if context.window is None:
@@ -35,12 +37,39 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
         else:
             views[context.window] = workspace_id
 
-    def require_workspace(context, workspace_id):
+    def panes(context):
+        return local_panes if context.window is None else pane_views.get(context.window)
+
+    def set_panes(context, slots):
+        nonlocal local_panes
+        if context.window is None:
+            local_panes = slots
+        elif slots is None:
+            pane_views.pop(context.window, None)
+        else:
+            pane_views[context.window] = slots
+
+    def validate_side(side):
+        if side not in {"left", "right"}:
+            raise ValueError("请选择左窗格或右窗格。")
+
+    def assign_pane(context, side, workspace_id):
+        set_panes(context, {**(panes(context) or {}), side: workspace_id})
+        set_current(context, workspace_id)
+
+    def permits_workspace(context, workspace_id):
+        slots = panes(context)
+        return workspace_id in slots.values() if slots is not None else current(context) == workspace_id
+
+    def require_workspaces(context, *workspace_ids):
         with view_lock:
             context.check_cancelled()
-            if current(context) != workspace_id:
+            if not all(permits_workspace(context, workspace_id) for workspace_id in workspace_ids):
                 raise PermissionError("此窗口的工作空间已经切换。")
-            return registry.store(workspace_id)
+            return tuple(registry.store(workspace_id) for workspace_id in workspace_ids)
+
+    def require_workspace(context, workspace_id):
+        return require_workspaces(context, workspace_id)[0]
 
     def pick_external(kind, context):
         if not dialog_lock.acquire(blocking=False):
@@ -66,22 +95,29 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
         return app.command(command_name, permission=permission, scope="scope",
                            params={"scope": str, **params}, with_context=True)
 
-    def open_workspace(folder, context, *, rejoin_workspace=None):
+    def open_workspace(folder, context, *, rejoin_workspace=None, legacy=False):
         with view_lock:
             context.check_cancelled()
             if rejoin_workspace is not None:
                 jobs.cancel_workspace(rejoin_workspace)
                 watcher.forget(rejoin_workspace)
             workspace = registry.open(folder, rejoin_workspace=rejoin_workspace)
-            set_current(context, workspace.id)
+            if legacy:
+                set_panes(context, None)
+            if panes(context) is None:
+                set_current(context, workspace.id)
             return workspace.view()
 
     @command("workspace.list", "workspace:read")
     def list_workspaces(*, scope, context):
         with view_lock:
-            active = current(context) or registry.active_id
+            slots = panes(context)
+            active = current(context)
+            if slots is None:
+                active = active or registry.active_id
             set_current(context, active)
-            return {"workspaces": [workspace.view() for workspace in registry.list()], "active": active}
+            return {"workspaces": [workspace.view() for workspace in registry.list()], "active": active,
+                    "panes": dict(slots or {})}
 
     @app.command(
         "workspace.choose", permission="workspace:choose", scope="action",
@@ -91,23 +127,54 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
         folder = pick_external("directory", context)
         if folder is None:
             return None
-        return open_workspace(folder, context)
+        return open_workspace(folder, context, legacy=True)
+
+    @app.command(
+        "workspace.choosePane", permission="workspace:choose", scope="action",
+        params={"action": str, "side": str}, with_context=True,
+    )
+    def choose_pane(*, action, side, context):
+        validate_side(side)
+        folder = pick_external("directory", context)
+        if folder is None:
+            return None
+        with view_lock:
+            workspace = open_workspace(folder, context)
+            assign_pane(context, side, workspace["id"])
+            return workspace
+
+    @command("workspace.openPane", "workspace:read", workspaceId=str, side=str)
+    def open_pane(*, scope, workspaceId, side, context):
+        validate_side(side)
+        with view_lock:
+            context.check_cancelled()
+            workspace = registry.activate(workspaceId)
+            assign_pane(context, side, workspace.id)
+            return workspace.view()
 
     @command("workspace.activate", "workspace:read", workspaceId=str)
     def activate(*, scope, workspaceId, context):
         with view_lock:
             workspace = registry.activate(workspaceId)
+            set_panes(context, None)
             set_current(context, workspace.id)
             return workspace.view()
 
     @command("workspace.forget", "workspace:read", workspaceId=str)
     def forget(*, scope, workspaceId, context):
         with view_lock:
+            slots = panes(context)
+            context.check_cancelled()
+            if slots is not None and not permits_workspace(context, workspaceId):
+                raise PermissionError("此窗口没有打开该工作空间。")
             registry.forget(workspaceId)
             watcher.forget(workspaceId)
             jobs.cancel_workspace(workspaceId)
+            if slots is not None:
+                slots = {side: identity for side, identity in slots.items() if identity != workspaceId}
+                set_panes(context, slots)
             if current(context) == workspaceId:
-                set_current(context, None)
+                set_current(context, next(iter((slots or {}).values()), None))
             return {"removed": workspaceId}
 
     @command("entries.list", "workspace:read", workspaceId=str, directory=str, offset=int, limit=int, query=str)
@@ -136,7 +203,7 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
         page = store.list_entries(directory, offset, limit, query, virtual=virtual)
         context.check_cancelled()
         with view_lock:
-            if current(context) == workspaceId and not query:
+            if permits_workspace(context, workspaceId) and not query:
                 registry.remember(workspaceId, directory)
         return page
 
@@ -187,7 +254,7 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
         with view_lock:
             return require_workspace(context, workspaceId).field(entryId, name, value, operationId, expectedRevision)
 
-    register_local(command, require_workspace, jobs, pick_external, device_dir)
+    register_local(command, require_workspace, jobs, pick_external, device_dir, require_workspaces)
     synchronization, analysis = register_integrations(
         command, registry, jobs, device_dir, require_workspace, pick_external, open_workspace,
     )

@@ -35,9 +35,13 @@ def _field_name(store, schema, key, value):
 def _evidence(candidate, extraction):
     evidence = candidate.evidence
     if extraction.role == "vision":
-        if evidence.page not in extraction.coverage["pages"]:
+        image = next((image for image in extraction.images if image["page"] == evidence.page), None)
+        if image is None:
             raise ValueError("图像证据页超出输入范围。")
-        return {"page": evidence.page, "excerpt": evidence.excerpt}
+        result = {"page": evidence.page, "excerpt": evidence.excerpt}
+        if "timeSeconds" in image:
+            result["timeSeconds"] = image["timeSeconds"]
+        return result
     segment = next((item for item in extraction.segments if item["segment"] == evidence.segment), None)
     if segment is None or (evidence.page is not None and evidence.page != segment["page"]):
         raise ValueError("文本证据段超出输入范围。")

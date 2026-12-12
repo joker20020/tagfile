@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { ArrowDown, ArrowLeft, Close, CollectionTag, Connection, CopyDocument, Delete, Document, Edit, Expand, Fold, Folder,
   FolderAdd, Grid, Link, List, MagicStick, Moon, MoreFilled, Refresh, Scissor, Search, Sunny, Tickets, View } from '@element-plus/icons-vue'
 import { ElMessageBox, type DropdownInstance } from 'element-plus'
@@ -15,10 +15,15 @@ interface Space { id: string; name: string; path: string; directory: string; ava
 interface Entry {
   id: string; name: string; path: string; directory: boolean; revision: number; tags: string[]
   fields: Record<string, unknown>; kind: string; targetKind?: string | null; contentState?: string
-  workspaceId?: string; workspaceName?: string
+  workspaceId?: string; workspaceName?: string; externalPath?: string
 }
 interface Page { entries: Entry[]; total: number; directoryId?: string }
+interface LinkedLocation { entry: Entry; path: string; offline: boolean }
+interface LinkedPage {
+  entries: { path: string; name: string; directory: boolean }[]; total: number; offline: boolean
+}
 interface Pane {
+  space: Space | null; link: LinkedLocation | null
   directory: string; directoryId: string; entries: Entry[]; query: string; appliedQuery: string
   page: number; total: number; marked: string[]; selected: Entry | null; revision: number
 }
@@ -36,8 +41,8 @@ const views = { files: '文件', devices: '设备同步', ai: 'AI 助手', jobs:
 const viewIcons = { files: Folder, devices: Connection, ai: MagicStick, jobs: Tickets }
 const fileActionLabels = { create: '新建文件夹', rename: '重命名', move: '移动到文件夹', copy: '复制' }
 
-function newPane(directory = ''): Pane {
-  return { directory, directoryId: '', entries: [], query: '', appliedQuery: '', page: 1, total: 0,
+function newPane(space: Space | null = null, directory = space?.directory ?? ''): Pane {
+  return { space, link: null, directory, directoryId: '', entries: [], query: '', appliedQuery: '', page: 1, total: 0,
     marked: [], selected: null, revision: 0 }
 }
 
@@ -47,7 +52,8 @@ const dual = ref(true)
 const visibleSides = computed<Side[]>(() => dual.value ? ['left', 'right'] : ['left'])
 const currentPane = computed(() => panes[focused.value])
 const spaces = ref<Space[]>([])
-const active = ref<Space | null>(null)
+const active = computed(() => currentPane.value.space)
+const hasWorkspace = computed(() => visibleSides.value.some(side => panes[side].space?.available))
 const view = ref<ViewName>('files')
 const visited = ref(new Set<ViewName>())
 const layout = ref('列表')
@@ -64,17 +70,17 @@ const contextMenu = ref<DropdownInstance>()
 const contextAnchor = ref<HTMLElement>()
 const contextEntries = computed(() => {
   const target = context.value
-  return target?.entry ? chosen(target.side, target.entry).filter(inWorkspace) : []
+  return target?.entry ? chosen(target.side, target.entry).filter(item => inWorkspace(item, target.side)) : []
 })
-const canPaste = computed(() => clipboard.value?.workspaceId === workspaceId.value && !!clipboard.value.entries.length)
+const canPaste = computed(() => !!clipboard.value?.entries.length &&
+  visibleSides.value.some(side => paneSpaceId(side) === clipboard.value?.workspaceId) &&
+  !!context.value && !panes[context.value.side].link && !!panes[context.value.side].space?.available)
 const drag = shallowRef<CopyDrag | null>(null)
 const dropSide = ref<Side | null>(null)
 const detailsOpen = ref(false)
 const detailSize = ref<number | string>('40%')
 const detailSide = ref<Side>('left')
 const detail = computed(() => panes[detailSide.value].selected)
-const externalOpen = shallowRef<{ id: string; request: number } | null>(null)
-let externalRequest = 0
 const analysisOpen = ref(false)
 const analysisTarget = shallowRef<AnalysisTarget | null>(null)
 const analysisRevision = ref(0)
@@ -113,9 +119,14 @@ function changeView(target: string) {
   view.value = target as ViewName
   visited.value.add(view.value)
   detailsOpen.value = false
-  externalOpen.value = null
   catalogOpen.value = false
   contextMenu.value?.handleClose()
+}
+
+function paneSpaceId(side: Side) { return panes[side].space?.id ?? '' }
+
+function focusPane(side: Side) {
+  if (!busy.value) focused.value = side
 }
 
 function updateSidebar(event: MediaQueryListEvent) { narrow.value = event.matches }
@@ -170,25 +181,44 @@ function operate<T = unknown>(command: string, args: Record<string, unknown> = {
 }
 
 async function load(side: Side) {
-  const space = active.value
-  if (!space?.available) return
   const pane = panes[side]
+  const space = pane.space
+  if (!space?.available) return
   const revision = ++pane.revision
   const query = pane.query.trim()
   const offset = (pane.page - 1) * 100
+  const link = pane.link
+  if (link) {
+    const page = await operate<LinkedPage>('links.browse', {
+      workspaceId: space.id, entryId: link.entry.id, path: link.path, offset, limit: 100,
+    })
+    if (revision !== pane.revision || space.id !== paneSpaceId(side)) return
+    link.offline = page.offline
+    pane.entries = page.entries.map(item => ({
+      id: link.entry.id + '/' + item.path, path: link.entry.path + '/' + item.path, externalPath: item.path,
+      name: item.name, directory: item.directory, revision: 0, kind: 'external', tags: [], fields: {},
+    }))
+    pane.total = page.total
+    if (pane.page > 1 && !pane.entries.length) {
+      pane.page = Math.max(1, Math.ceil(page.total / 100))
+      await load(side)
+    }
+    return
+  }
   const result = across.value && query
     ? await bridge.invoke<Page>('entries.searchSpaces', {
         scope: 'active', workspaceIds: spaces.value.filter(item => item.available).map(item => item.id),
         query, offset, limit: 100,
       }, { timeoutMs: 30_000 })
-    : await operate<Page>('entries.list', { directory: pane.directory, query, offset, limit: 100 })
-  if (revision !== pane.revision || space.id !== workspaceId.value) return
+    : await operate<Page>('entries.list', { workspaceId: space.id, directory: pane.directory, query, offset, limit: 100 })
+  if (revision !== pane.revision || space.id !== paneSpaceId(side)) return
   pane.appliedQuery = query
   pane.entries = result.entries
   pane.total = result.total
   if (result.directoryId !== undefined) pane.directoryId = result.directoryId
   const refreshed = result.entries.find(item => item.id === pane.selected?.id)
   if (refreshed) pane.selected = refreshed
+  else if (pane.selected && !query && pane.page === 1) pane.selected = null
   if (pane.page > 1 && !result.entries.length) {
     pane.page = Math.max(1, Math.ceil(result.total / 100))
     await load(side)
@@ -196,60 +226,96 @@ async function load(side: Side) {
 }
 
 async function reloadAll() {
-  const id = workspaceId.value
-  const side = focused.value
-  if (dual.value) await load(otherSide(side))
-  if (workspaceId.value === id) await load(dual.value ? side : 'left')
+  const loads = await Promise.allSettled(visibleSides.value.map(load))
+  const failure = loads.find(result => result.status === 'rejected')
+  if (failure?.status === 'rejected') throw failure.reason
 }
 
 async function getSpaces() {
-  const result = await bridge.invoke<{ workspaces: Space[]; active: string | null }>('workspace.list', { scope: 'active' })
+  const result = await bridge.invoke<{ workspaces: Space[]; active: string | null; panes?: Partial<Record<Side, string>> }>(
+    'workspace.list', { scope: 'active' })
   spaces.value = result.workspaces
-  return result.workspaces.find(space => space.id === result.active) ?? null
+  return result
 }
 
-async function show(space: Space | null) {
+async function mountPane(side: Side, space: Space | null, directory?: string) {
   finishDrag()
-  if (space?.id !== workspaceId.value) clipboard.value = null
-  active.value = space
-  Object.assign(panes.left, { ...newPane(space?.directory), revision: panes.left.revision + 1 })
-  Object.assign(panes.right, { ...newPane(), revision: panes.right.revision + 1 })
-  focused.value = 'left'
-  across.value = false
-  detailsOpen.value = catalogOpen.value = trashOpen.value = operationOpen.value = false
-  externalOpen.value = null
-  analysisOpen.value = false
+  Object.assign(panes[side], { ...newPane(space, directory), revision: panes[side].revision + 1 })
+  if (side === detailSide.value) detailsOpen.value = false
+  if (!space?.available) return
+  try { await load(side) }
+  catch (failure) {
+    if (!panes[side].directory) throw failure
+    panes[side].directory = ''
+    await load(side)
+  }
+}
+
+async function openPane(side: Side, id: string, directory?: string) {
+  const space = await operate<Space>('workspace.openPane', { workspaceId: id, side })
+  await mountPane(side, space, directory)
+  try { localStorage.setItem('tagfile-workspace-' + side, id) } catch { /* Session preference. */ }
+}
+
+async function initializePanes() {
+  const result = await getSpaces()
+  for (const side of ['left', 'right'] as const) {
+    let preferred = result.panes?.[side]
+    try { preferred ??= localStorage.getItem('tagfile-workspace-' + side) ?? undefined } catch { /* Session preference. */ }
+    const space = spaces.value.find(item => item.id === preferred && item.available)
+      ?? spaces.value.find(item => item.id === result.active && item.available)
+    if (space) await openPane(side, space.id, side === 'left' ? undefined : '')
+  }
+}
+
+watch(workspaceId, async id => {
+  if (paneSpaceId(detailSide.value) !== id) detailsOpen.value = false
   fields.value = []
   lastEdit.value = null
-  if (!space?.available) return
-  try { await reloadAll() }
-  catch (failure) {
-    if (!panes.left.directory) throw failure
-    panes.left.directory = ''
-    await reloadAll()
-  }
-  fields.value = (await operate<{ fields: Field[] }>('catalog.read', { directory: '' })).fields
-}
+  if (!id || !active.value?.available) return
+  try {
+    const catalog = await operate<{ fields: Field[] }>('catalog.read', { workspaceId: id, directory: '' })
+    if (workspaceId.value === id) fields.value = catalog.fields
+  } catch { /* Explicit catalog refresh remains available. */ }
+})
 
 async function chooseFolder() {
+  const side = focused.value
   await run(async () => {
-    const space = await bridge.invoke<Space | null>('workspace.choose', { action: 'open' }, { timeoutMs: 180_000 })
+    const space = await bridge.invoke<Space | null>('workspace.choosePane', { action: 'open', side }, { timeoutMs: 180_000 })
+      .catch(error => {
+        if (error instanceof Error && error.message === 'NOT_FOUND') return null
+        throw error
+      })
     if (!space) return
     await getSpaces()
     changeView('files')
-    await show(space)
+    await mountPane(side, space)
+    try { localStorage.setItem('tagfile-workspace-' + side, space.id) } catch { /* Session preference. */ }
+    if (!panes[otherSide(side)].space) await openPane(otherSide(side), space.id, '')
   })
 }
 
-async function switchSpace(id: string) {
-  if (id === workspaceId.value) return
-  await run(async () => show(await operate<Space>('workspace.activate', { workspaceId: id })))
+async function switchSpace(id: string, side = focused.value) {
+  if (id === paneSpaceId(side)) return
+  await run(async () => {
+    focused.value = side
+    await openPane(side, id)
+  })
 }
 
 async function forget() {
   await run(async () => {
+    const removed = workspaceId.value
     await operate('workspace.forget')
-    await show(await getSpaces())
+    const result = await getSpaces()
+    const fallback = spaces.value.find(item => item.id === result.active && item.available)
+      ?? spaces.value.find(item => item.available)
+    for (const side of ['left', 'right'] as const) {
+      if (paneSpaceId(side) !== removed) continue
+      if (fallback) await openPane(side, fallback.id)
+      else await mountPane(side, null)
+    }
   })
 }
 
@@ -257,6 +323,7 @@ async function navigate(side: Side, path: string) {
   await run(async () => {
     focused.value = side
     const pane = panes[side]
+    pane.link = null
     pane.directory = path
     pane.directoryId = ''
     pane.selected = null
@@ -292,48 +359,87 @@ function toggleDual() {
   if (dual.value && active.value?.available) void run(reloadAll)
 }
 
-function inWorkspace(entry: Entry) {
-  return !entry.workspaceId || entry.workspaceId === workspaceId.value
+function inWorkspace(entry: Entry, side = focused.value) {
+  return !entry.workspaceId || entry.workspaceId === paneSpaceId(side)
 }
 
 async function selectEntry(side: Side, entry: Entry) {
-  if (!inWorkspace(entry)) {
-    await switchSpace(entry.workspaceId!)
-    if (!inWorkspace(entry)) return
-  }
+  if (busy.value) return
   focused.value = side
+  if (!inWorkspace(entry, side)) {
+    await switchSpace(entry.workspaceId!, side)
+    if (!inWorkspace(entry, side)) return
+  }
   panes[side].selected = entry
-  if (detailsOpen.value) void inspect(side)
+  if (detailsOpen.value && entry.externalPath === undefined) void inspect(side)
 }
 
 async function openEntry(side: Side, entry: Entry) {
+  if (busy.value) return
   await selectEntry(side, entry)
-  if (!inWorkspace(entry)) return
+  if (!inWorkspace(entry, side)) return
+  const link = panes[side].link
+  if (link && entry.externalPath !== undefined) {
+    if (entry.directory) await navigateLinked(side, link.entry, entry.externalPath)
+    else if (!link.offline) await run(async () => {
+      await operate('links.openChild', { workspaceId: paneSpaceId(side), entryId: link.entry.id, path: entry.externalPath })
+    })
+    return
+  }
   if (entry.directory) await navigate(side, entry.path)
   else if (entry.kind === 'link' && entry.targetKind === 'directory' && entry.contentState !== 'notDownloaded') {
-    externalOpen.value = { id: entry.id, request: ++externalRequest }
-    await inspect(side)
+    await navigateLinked(side, entry, '')
   }
-  else if (entry.contentState !== 'notDownloaded') await run(async () => { await operate('entries.open', { entryId: entry.id }) })
+  else if (entry.contentState !== 'notDownloaded') await run(async () => {
+    await operate('entries.open', { workspaceId: paneSpaceId(side), entryId: entry.id })
+  })
+}
+
+async function navigateLinked(side: Side, entry: Entry, path: string) {
+  await run(async () => {
+    const pane = panes[side]
+    const previous = { ...pane }
+    focused.value = side
+    Object.assign(pane, {
+      ...newPane(pane.space, parts(entry.path).at(-2)?.path ?? ''),
+      link: { entry, path, offline: false }, revision: pane.revision,
+    })
+    try {
+      await load(side)
+      if (side === detailSide.value) detailsOpen.value = false
+    } catch (error) {
+      Object.assign(pane, { ...previous, revision: pane.revision })
+      throw error
+    }
+  })
+}
+
+function goUp(side: Side) {
+  const pane = panes[side]
+  if (pane.link?.path) {
+    return navigateLinked(side, pane.link.entry, parts(pane.link.path).at(-2)?.path ?? '')
+  }
+  return navigate(side, pane.link ? pane.directory : parts(pane.directory).at(-2)?.path ?? '')
 }
 
 async function inspect(side: Side) {
   const entry = panes[side].selected
-  if (!entry || !inWorkspace(entry)) return
+  if (!entry || entry.externalPath !== undefined || !inWorkspace(entry, side)) return
   detailSide.value = side
   focused.value = side
   preview.value = ''
   detailsOpen.value = true
   if (!entry.directory && entry.targetKind !== 'directory' && entry.contentState !== 'notDownloaded') {
     try {
-      const result = await operate<{ text: string | null }>('entries.preview', { entryId: entry.id })
-      if (detail.value?.id === entry.id && detailsOpen.value) preview.value = result.text ?? ''
+      const space = paneSpaceId(side)
+      const result = await operate<{ text: string | null }>('entries.preview', { workspaceId: space, entryId: entry.id })
+      if (paneSpaceId(side) === space && detail.value?.id === entry.id && detailsOpen.value) preview.value = result.text ?? ''
     } catch { /* Details remain available without a text preview. */ }
   }
 }
 
 function markEntry(side: Side, entry: Entry, marked: boolean) {
-  if (!inWorkspace(entry)) return
+  if (busy.value || entry.externalPath !== undefined || !inWorkspace(entry, side)) return
   focused.value = side
   const pane = panes[side]
   pane.marked = marked ? [...new Set([...pane.marked, entry.id])] : pane.marked.filter(id => id !== entry.id)
@@ -349,7 +455,7 @@ function chosen(side: Side, fallback?: Entry) {
 async function bulk(changes: Record<string, unknown>, target?: Entry) {
   const pane = focused.value
   const items = target ? [target] : chosen(pane)
-  if (!items.length || items.some(item => !inWorkspace(item))) return false
+  if (!items.length || items.some(item => item.externalPath !== undefined || !inWorkspace(item, pane))) return false
   let saved = false
   await run(async () => {
     const results = await operate<{ id: string; entry?: Entry; operationId: string; error?: string }[]>('entries.bulk', {
@@ -390,7 +496,7 @@ async function manage(action: string, path = '', entry = currentPane.value.selec
     await operate('entries.action', { action, path, entryId: entry?.id ?? '', operationId: crypto.randomUUID() })
     if (action === 'copy') notify('success', '已提交复制任务，可在后台任务查看进度。')
     else {
-      if (action === 'move' && entry?.directory) updateBrowsedDirectory(entry.path, path, true)
+      if (action === 'move' && entry?.directory) updateBrowsedDirectory(workspaceId.value, entry.path, path, true)
       currentPane.value.selected = null
       currentPane.value.marked = []
     }
@@ -416,8 +522,10 @@ function submitFileAction() {
 }
 
 async function addLink(kind: string, rebind = false) {
+  const side = rebind ? detailSide.value : focused.value
   await run(async () => {
-    await operate('links.choose', { kind, entryId: rebind ? detail.value?.id : '', directory: currentPane.value.directory,
+    await operate('links.choose', { workspaceId: paneSpaceId(side), kind, entryId: rebind ? detail.value?.id : '',
+      directory: panes[side].directory,
       operationId: crypto.randomUUID() })
     await reloadAll()
   })
@@ -448,18 +556,20 @@ async function purgeEntry(entry: Entry) {
 
 function otherSide(side: Side): Side { return side === 'left' ? 'right' : 'left' }
 
-function copyable(entry: Entry) {
-  return inWorkspace(entry) && entry.contentState !== 'notDownloaded'
+function copyable(entry: Entry, side = focused.value) {
+  return entry.externalPath === undefined && inWorkspace(entry, side) && entry.contentState !== 'notDownloaded'
 }
 
-function canAnalyze(entry: Entry) {
-  return copyable(entry) && !(entry.kind === 'link' && entry.targetKind === 'directory')
+function canAnalyze(entry: Entry, side = focused.value) {
+  return copyable(entry, side) && !(entry.kind === 'link' && entry.targetKind === 'directory')
 }
 
 function startAnalysis(side: Side, entry?: Entry) {
-  if (!active.value?.available) return
+  const space = panes[side].space
+  if (!space?.available || panes[side].link) return
+  focused.value = side
   const selection = chosen(side, entry)
-  if (selection.some(item => !canAnalyze(item))) return
+  if (selection.some(item => !canAnalyze(item, side))) return
   const folder = selection.length === 1 && selection[0].directory ? selection[0] : null
   if (!folder && selection.some(item => item.directory)) {
     notify('info', '请选择一个文件夹，或选择需要分析的文件。')
@@ -471,7 +581,7 @@ function startAnalysis(side: Side, entry?: Entry) {
   analysisTarget.value = {
     entryIds: folder ? [] : selection.map(item => item.id),
     directoryId: folder?.id ?? link?.id ?? (selection.length ? null : pane.directoryId),
-    label: selection.length > 1 ? `已选 ${selection.length} 个文件` : (folder?.path ?? selection[0]?.path ?? pane.directory) || active.value.name,
+    label: selection.length > 1 ? `已选 ${selection.length} 个文件` : (folder?.path ?? selection[0]?.path ?? pane.directory) || space.name,
     external: Boolean(link),
   }
   analysisOpen.value = true
@@ -486,42 +596,45 @@ async function showFileMenu(event: MouseEvent | KeyboardEvent, side: Side, entry
   event.preventDefault()
   event.stopPropagation()
   if (busy.value) return
+  if (!panes[side].space?.available || (!entry && panes[side].link)) return
   focused.value = side
   const bounds = (event.target as Element | null)?.getBoundingClientRect()
   const [x, y] = event instanceof MouseEvent && (event.clientX || event.clientY)
     ? [event.clientX, event.clientY] : [bounds?.left ?? 0, bounds?.bottom ?? 0]
   contextMenu.value?.handleClose()
   context.value = { side, entry, x, y }
-  if (entry && inWorkspace(entry)) void selectEntry(side, entry)
+  if (entry && inWorkspace(entry, side)) void selectEntry(side, entry)
   await nextTick()
   contextMenu.value?.handleOpen()
   contextMenu.value?.popperRef?.updatePopper()
 }
 
-function updateBrowsedDirectory(previous: string, replacement: string, keepSuffix = false) {
+function updateBrowsedDirectory(workspace: string, previous: string, replacement: string, keepSuffix = false) {
   for (const pane of Object.values(panes)) {
+    if (pane.space?.id !== workspace) continue
     if (pane.directory !== previous && !pane.directory.startsWith(previous + '/')) continue
     const directory = replacement + (keepSuffix ? pane.directory.slice(previous.length) : '')
-    Object.assign(pane, { ...newPane(directory), revision: pane.revision + 1 })
+    Object.assign(pane, { ...newPane(pane.space, directory), revision: pane.revision + 1 })
   }
 }
 
 async function recycleEntries(side: Side, entries: Entry[]) {
   if (!entries.length) return
-  const space = workspaceId.value
+  const space = paneSpaceId(side)
   try {
     await ElMessageBox.confirm(entries.length === 1 ? `将「${entries[0].name}」移到回收区？` : `将选中的 ${entries.length} 项移到回收区？`,
       '删除条目', { confirmButtonText: '移到回收区', cancelButtonText: '取消', type: 'warning' })
   } catch { return }
-  if (space !== workspaceId.value || busy.value) return
+  if (space !== paneSpaceId(side) || busy.value) return
   const removed = new Set<string>()
   const failures: string[] = []
   await run(async () => {
     for (const entry of entries) {
       try {
-        await operate('entries.action', { action: 'recycle', entryId: entry.id, path: '', operationId: crypto.randomUUID() })
+        await operate('entries.action', { workspaceId: space, action: 'recycle', entryId: entry.id, path: '',
+          operationId: crypto.randomUUID() })
         removed.add(entry.id)
-        if (entry.directory) updateBrowsedDirectory(entry.path, parts(entry.path).at(-2)?.path ?? '')
+        if (entry.directory) updateBrowsedDirectory(space, entry.path, parts(entry.path).at(-2)?.path ?? '')
       } catch { failures.push(entry.name) }
     }
     const pane = panes[side]
@@ -551,13 +664,13 @@ async function contextCommand(command: string) {
     planFileAction(command)
   } else if (command === 'analyze' && entry) {
     startAnalysis(side, entry)
-  } else if ((command === 'cut' || command === 'copy') && entries.length && entries.every(copyable)) {
-    clipboard.value = { action: command === 'cut' ? 'move' : 'copy', workspaceId: workspaceId.value, entries }
+  } else if ((command === 'cut' || command === 'copy') && entries.length && entries.every(item => copyable(item, side))) {
+    clipboard.value = { action: command === 'cut' ? 'move' : 'copy', workspaceId: paneSpaceId(side), entries }
     notify('info', `已${command === 'cut' ? '剪切' : '复制'} ${entries.length} 项。请在目标目录打开右键菜单并选择「粘贴」。`)
-  } else if (command === 'paste' && clipboard.value && canPaste.value && (!entry || inWorkspace(entry))) {
+  } else if (command === 'paste' && clipboard.value && canPaste.value && (!entry || inWorkspace(entry, side))) {
     const current = clipboard.value
     const directory = entry?.directory ? entry.path : panes[side].directory
-    const transferred = await transferTo(current.entries, directory, current.action)
+    const transferred = await transferTo(current.entries, current.workspaceId, side, directory, current.action)
     if (clipboard.value === current && current.action === 'move') {
       clipboard.value = { ...current, entries: current.entries.filter(item => !transferred.has(item.id)) }
     }
@@ -567,13 +680,13 @@ async function contextCommand(command: string) {
 }
 
 function startDrag(event: DragEvent, source: Side, entry: Entry) {
-  if (!dual.value || busy.value || !event.dataTransfer || !copyable(entry)) {
+  if (!dual.value || busy.value || !event.dataTransfer || !copyable(entry, source)) {
     event.preventDefault()
     return
   }
-  const entries = chosen(source, entry).filter(copyable)
+  const entries = chosen(source, entry).filter(item => copyable(item, source))
   const token = crypto.randomUUID()
-  drag.value = { source, entries, token, workspaceId: workspaceId.value }
+  drag.value = { source, entries, token, workspaceId: paneSpaceId(source) }
   event.dataTransfer.effectAllowed = 'copy'
   event.dataTransfer.setData(fileMime, token)
 }
@@ -582,11 +695,11 @@ function finishDrag() { drag.value = null; dropSide.value = null }
 
 function allowDrop(event: DragEvent, side: Side, entry?: Entry) {
   const types = event.dataTransfer?.types
-  if (entry?.directory && !inWorkspace(entry)) {
+  if (panes[side].link || !panes[side].space?.available || (entry?.directory && !inWorkspace(entry, side))) {
     event.stopPropagation()
     return
   }
-  if (entry && types?.includes(tagMime) && inWorkspace(entry)) {
+  if (entry && types?.includes(tagMime) && inWorkspace(entry, side)) {
     event.preventDefault()
     event.stopPropagation()
     return
@@ -604,29 +717,42 @@ function leavePane(event: DragEvent, side: Side) {
   if (dropSide.value === side) dropSide.value = null
 }
 
-async function transferTo(entries: Entry[], destinationDirectory: string, action: 'copy' | 'move' = 'copy') {
+async function transferTo(entries: Entry[], source: string, target: Side, destinationDirectory: string, action: 'copy' | 'move' = 'copy') {
   const transferred = new Set<string>()
-  if (!entries.length) return transferred
+  const destinationSpace = panes[target].space
+  if (!entries.length || !source || !destinationSpace?.available || panes[target].link) return transferred
+  const crossWorkspace = source !== destinationSpace.id
   await run(async () => {
+    focused.value = target
     const skipped: string[] = []
     const failures: string[] = []
     for (const entry of entries) {
       const path = destinationDirectory ? destinationDirectory + '/' + entry.name : entry.name
-      if (!copyable(entry) || path === entry.path || (entry.directory && path.startsWith(entry.path + '/'))) {
+      if ((entry.workspaceId && entry.workspaceId !== source) || entry.externalPath !== undefined ||
+          entry.contentState === 'notDownloaded' || (!crossWorkspace &&
+          (path === entry.path || (entry.directory && path.startsWith(entry.path + '/'))))) {
         skipped.push(entry.name)
         continue
       }
       try {
-        await operate('entries.action', { action, entryId: entry.id, path, operationId: crypto.randomUUID() })
+        const request = { workspaceId: source, action, entryId: entry.id, operationId: crypto.randomUUID() }
+        if (crossWorkspace) {
+          await operate('entries.transfer', { ...request, destinationWorkspaceId: destinationSpace.id, directory: destinationDirectory })
+        } else {
+          await operate('entries.action', { ...request, path })
+          if (action === 'move' && entry.directory) updateBrowsedDirectory(source, entry.path, path, true)
+        }
         transferred.add(entry.id)
-        if (action === 'move' && entry.directory) updateBrowsedDirectory(entry.path, path, true)
       } catch (failure) {
         failures.push(entry.name + (failure instanceof Error && failure.message ? '（' + failure.message + '）' : ''))
       }
     }
-    if (transferred.size && action === 'copy') notify('success', `已提交 ${transferred.size} 个复制任务，可在后台任务查看进度。`)
-    if (transferred.size && action === 'move') {
+    if (transferred.size && (crossWorkspace || action === 'copy')) {
+      notify('success', `已提交 ${transferred.size} 个${action === 'copy' ? '复制' : '移动'}任务，可在后台任务查看进度。`)
+    }
+    if (transferred.size && action === 'move' && !crossWorkspace) {
       for (const pane of Object.values(panes)) {
+        if (pane.space?.id !== source) continue
         pane.marked = pane.marked.filter(id => !transferred.has(id))
         if (pane.selected && transferred.has(pane.selected.id)) pane.selected = null
       }
@@ -641,12 +767,12 @@ async function transferTo(entries: Entry[], destinationDirectory: string, action
 }
 
 async function handleDrop(event: DragEvent, side: Side, entry?: Entry) {
-  if (entry?.directory && !inWorkspace(entry)) {
+  if (panes[side].link || !panes[side].space?.available || (entry?.directory && !inWorkspace(entry, side))) {
     event.stopPropagation()
     return
   }
   const value = event.dataTransfer?.getData(tagMime)
-  if (entry && value && inWorkspace(entry)) {
+  if (entry && value && inWorkspace(entry, side)) {
     event.preventDefault()
     event.stopPropagation()
     focused.value = side
@@ -654,13 +780,12 @@ async function handleDrop(event: DragEvent, side: Side, entry?: Entry) {
     return
   }
   const payload = drag.value
-  if (!dual.value || !payload || payload.source === side || payload.workspaceId !== workspaceId.value ||
+  if (!dual.value || !payload || payload.source === side || payload.workspaceId !== paneSpaceId(payload.source) ||
       event.dataTransfer?.getData(fileMime) !== payload.token) return
   event.preventDefault()
   event.stopPropagation()
   finishDrag()
-  focused.value = side
-  await transferTo(payload.entries, entry?.directory && inWorkspace(entry) ? entry.path : panes[side].directory)
+  await transferTo(payload.entries, payload.workspaceId, side, entry?.directory ? entry.path : panes[side].directory)
 }
 
 function parts(path: string) {
@@ -681,10 +806,10 @@ onMounted(async () => {
   } catch { /* Use the default desktop settings. */ }
   window.addEventListener('keydown', onShortcut)
   narrowLayout.addEventListener('change', updateSidebar)
-  await run(async () => show(await getSpaces()))
+  await run(initializePanes)
   try {
     removeSubscription = await bridge.listen('workspace.changed', { scope: 'active' }, payload => {
-      if ((payload as { workspaceId?: string }).workspaceId === workspaceId.value) requestReload()
+      if (visibleSides.value.some(side => paneSpaceId(side) === (payload as { workspaceId?: string }).workspaceId)) requestReload()
     })
   } catch { /* Explicit refresh remains available. */ }
 })
@@ -717,12 +842,14 @@ onUnmounted(() => {
     <el-container class="app-content" direction="vertical">
     <el-header class="app-header" height="auto">
       <el-space wrap>
-        <el-select class="workspace-picker" aria-label="工作空间" placeholder="选择工作空间"
+        <el-select v-if="!dual || !hasWorkspace" class="workspace-picker" aria-label="工作空间" placeholder="选择工作空间"
                    :model-value="workspaceId || undefined" :disabled="busy || !spaces.length"
                    popper-class="workspace-options" @change="switchSpace(String($event))">
           <el-option v-for="space in spaces" :key="space.id" :label="space.name" :value="space.id" :disabled="!space.available" />
         </el-select>
-        <el-button id="choose-folder" :icon="FolderAdd" :disabled="busy" @click="chooseFolder">打开文件夹</el-button>
+        <el-button id="choose-folder" :icon="FolderAdd" :disabled="busy" @click="chooseFolder">
+          {{ dual && hasWorkspace ? '在' + labels[focused] + '打开文件夹' : '打开文件夹' }}
+        </el-button>
       </el-space>
     </el-header>
 
@@ -730,13 +857,14 @@ onUnmounted(() => {
       <el-splitter v-show="view === 'files'" layout="vertical" class="file-layout">
         <el-splitter-panel min="30%">
       <section class="file-view" aria-label="文件浏览" :aria-busy="busy">
-        <template v-if="active?.available">
+        <template v-if="hasWorkspace">
           <div class="file-toolbar">
-            <el-text id="active-folder" truncated :title="active.path">{{ active.path }}</el-text>
+            <el-text v-if="active" id="active-folder" truncated :title="active.path">{{ active.path }}</el-text>
             <el-space wrap>
-              <el-button type="primary" :icon="FolderAdd" :disabled="busy" @click="planFileAction('create')">新建文件夹</el-button>
-              <el-dropdown trigger="click" @command="addLink(String($event))">
-                <el-button :icon="Link" :disabled="busy">添加链接<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+              <el-button type="primary" :icon="FolderAdd" :disabled="busy || !active?.available || !!currentPane.link"
+                         @click="planFileAction('create')">新建文件夹</el-button>
+              <el-dropdown trigger="click" :disabled="busy || !active?.available || !!currentPane.link" @command="addLink(String($event))">
+                <el-button :icon="Link" :disabled="busy || !active?.available || !!currentPane.link">添加链接<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="file">链接文件</el-dropdown-item>
@@ -745,7 +873,7 @@ onUnmounted(() => {
                 </template>
               </el-dropdown>
               <el-dropdown trigger="click" @command="fileCommand(String($event))">
-                <el-button :icon="MoreFilled" aria-label="更多空间操作" :disabled="busy" />
+                <el-button :icon="MoreFilled" aria-label="更多空间操作" :disabled="busy || !active?.available" />
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="trash">回收区</el-dropdown-item>
@@ -754,7 +882,7 @@ onUnmounted(() => {
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
-              <el-button class="catalog-toggle" :icon="CollectionTag" @click="catalogOpen = true">标签库</el-button>
+              <el-button class="catalog-toggle" :icon="CollectionTag" :disabled="!active?.available || !!currentPane.link" @click="catalogOpen = true">标签库</el-button>
               <el-button class="dual-toggle" :type="dual ? 'primary' : 'default'" plain :aria-pressed="dual" @click="toggleDual">双栏</el-button>
               <el-checkbox v-model="across">跨空间搜索</el-checkbox>
               <el-segmented v-model="layout" :options="['列表', '网格']" aria-label="显示方式">
@@ -771,47 +899,71 @@ onUnmounted(() => {
             <el-splitter-panel v-for="side in visibleSides" :key="side" :min="dual ? '24%' : undefined">
               <section :data-pane="side" :class="['file-pane', { 'pane-focused': focused === side, 'drop-target': dropSide === side }]"
                        :aria-label="labels[side]" @dragover="allowDrop($event, side)" @dragleave="leavePane($event, side)"
-                       @drop="handleDrop($event, side)" @pointerdown="focused = side" @focusin="focused = side">
+                       @drop="handleDrop($event, side)" @pointerdown="focusPane(side)" @focusin="focusPane(side)">
+                <div v-if="dual" class="pane-workspace">
+                  <el-tag :type="focused === side ? 'primary' : 'info'">{{ labels[side] }}</el-tag>
+                  <el-select :aria-label="labels[side] + '工作空间'" placeholder="选择工作空间"
+                             :model-value="paneSpaceId(side) || undefined" :disabled="busy"
+                             @change="switchSpace(String($event), side)">
+                    <el-option v-for="space in spaces" :key="space.id" :label="space.name" :value="space.id" :disabled="!space.available" />
+                  </el-select>
+                </div>
                 <div class="pane-heading">
-                  <el-tag v-if="dual" :type="focused === side ? 'primary' : 'info'">{{ labels[side] }}</el-tag>
                   <el-breadcrumb separator="/" class="pane-breadcrumb">
-                    <el-breadcrumb-item><el-button link :disabled="busy" @click="navigate(side, '')">{{ active.name }}</el-button></el-breadcrumb-item>
+                    <el-breadcrumb-item v-if="panes[side].space">
+                      <el-button link :disabled="busy" @click="navigate(side, '')">{{ panes[side].space?.name }}</el-button>
+                    </el-breadcrumb-item>
                     <el-breadcrumb-item v-for="part in parts(panes[side].directory)" :key="part.path">
                       <el-button link :disabled="busy" :title="part.name" @click="navigate(side, part.path)">{{ part.name }}</el-button>
                     </el-breadcrumb-item>
+                    <template v-if="panes[side].link">
+                      <el-breadcrumb-item>
+                        <el-button link :disabled="busy" @click="navigateLinked(side, panes[side].link!.entry, '')">
+                          {{ panes[side].link?.entry.name.replace(/\.taglink$/i, '') }}
+                        </el-button>
+                      </el-breadcrumb-item>
+                      <el-breadcrumb-item v-for="part in parts(panes[side].link?.path ?? '')" :key="'link-' + part.path">
+                        <el-button link :disabled="busy" :title="part.name"
+                                   @click="navigateLinked(side, panes[side].link!.entry, part.path)">{{ part.name }}</el-button>
+                      </el-breadcrumb-item>
+                    </template>
                   </el-breadcrumb>
                   <el-button :icon="ArrowLeft" aria-label="上一级" title="上一级"
-                             :disabled="busy || !panes[side].directory" @click="navigate(side, parts(panes[side].directory).at(-2)?.path ?? '')" />
+                             :disabled="busy || (!panes[side].directory && !panes[side].link)" @click="goUp(side)" />
                 </div>
+                <el-alert v-if="panes[side].link?.offline" type="info" :closable="false" title="原目录不可用，正在浏览本机保存的结构。" />
                 <div class="pane-controls">
                   <el-input :id="'file-search-' + side" v-model="panes[side].query" clearable :prefix-icon="Search"
                             aria-label="搜索文件" placeholder="搜索文件、标签或字段"
+                            :disabled="!!panes[side].link || !panes[side].space?.available"
                             @keydown.enter.prevent="goToPage(side)" @clear="goToPage(side)" />
                   <el-button :icon="Refresh" aria-label="刷新" title="刷新" :disabled="busy" @click="goToPage(side, panes[side].page)" />
-                  <el-button :icon="View" aria-label="条目详情" title="条目详情" :disabled="!panes[side].selected"
+                  <el-button :icon="View" aria-label="条目详情" title="条目详情" :disabled="busy || !!panes[side].link || !panes[side].selected"
                              @click="inspect(side)" />
                   <el-button :icon="MagicStick" aria-label="AI 分析" title="AI 分析"
-                             :disabled="busy || chosen(side).some(item => !canAnalyze(item))" @click="startAnalysis(side)" />
+                             :disabled="busy || !!panes[side].link || !panes[side].space?.available || chosen(side).some(item => !canAnalyze(item, side))"
+                             @click="startAnalysis(side)" />
                   <el-button v-if="dual" :icon="CopyDocument" aria-label="复制到另一栏" title="复制到另一栏"
-                             :disabled="busy || !chosen(side).some(copyable)"
-                             @click="transferTo(chosen(side), panes[otherSide(side)].directory)" />
+                             :disabled="busy || !panes[otherSide(side)].space?.available || !!panes[otherSide(side)].link || !chosen(side).some(item => copyable(item, side))"
+                             @click="transferTo(chosen(side), paneSpaceId(side), otherSide(side), panes[otherSide(side)].directory)" />
                 </div>
 
                 <div class="pane-content" @contextmenu="showFileMenu($event, side)">
                   <el-table v-if="layout === '列表'" class="entries" :data="panes[side].entries" height="100%" row-key="id"
                             highlight-current-row :current-row-key="panes[side].selected?.id" @row-click="row => selectEntry(side, row)"
-                            @row-contextmenu="(row, _, event) => showFileMenu(event, side, row)">
+                            @row-contextmenu="(row, _, event) => showFileMenu(event, side, row)"
+                            @row-dblclick="row => openEntry(side, row)">
                     <el-table-column width="36">
                       <template #default="{ row }">
-                        <el-checkbox v-if="inWorkspace(row as Entry)" :aria-label="'选择 ' + row.name"
+                        <el-checkbox v-if="row.externalPath === undefined && inWorkspace(row as Entry, side)" :aria-label="'选择 ' + row.name"
                                      :model-value="panes[side].marked.includes(row.id)" @click.stop
                                      @change="markEntry(side, row as Entry, Boolean($event))" />
                       </template>
                     </el-table-column>
                     <el-table-column label="名称" min-width="136">
                       <template #default="{ row }">
-                        <el-button link class="entry-button" :icon="entryIcon(row as Entry)" :title="row.path"
-                                   :data-entry-path="row.path" :draggable="dual && copyable(row as Entry)"
+                        <el-button link class="entry-button" :icon="entryIcon(row as Entry)" :title="row.path" :disabled="busy"
+                                   :data-entry-path="row.path" :draggable="dual && copyable(row as Entry, side)"
                                    @click.stop="selectEntry(side, row as Entry)" @dblclick.stop="openEntry(side, row as Entry)"
                                    @keydown.enter.prevent.stop="openEntry(side, row as Entry)"
                                    @keydown="showFileMenu($event, side, row as Entry)"
@@ -846,10 +998,10 @@ onUnmounted(() => {
                         <el-card shadow="never" :class="{ 'grid-selected': panes[side].selected?.id === row.id }"
                                  @contextmenu="showFileMenu($event, side, row)">
                           <el-space direction="vertical" alignment="start">
-                            <el-checkbox v-if="inWorkspace(row)" :aria-label="'选择 ' + row.name"
+                            <el-checkbox v-if="row.externalPath === undefined && inWorkspace(row, side)" :aria-label="'选择 ' + row.name"
                                          :model-value="panes[side].marked.includes(row.id)" @change="markEntry(side, row, Boolean($event))" />
-                            <el-button link class="entry-button" :icon="entryIcon(row)" :title="row.path"
-                                       :data-entry-path="row.path" :draggable="dual && copyable(row)"
+                            <el-button link class="entry-button" :icon="entryIcon(row)" :title="row.path" :disabled="busy"
+                                       :data-entry-path="row.path" :draggable="dual && copyable(row, side)"
                                        @click="selectEntry(side, row)" @dblclick="openEntry(side, row)"
                                        @keydown.enter.prevent="openEntry(side, row)"
                                        @keydown="showFileMenu($event, side, row)"
@@ -884,7 +1036,7 @@ onUnmounted(() => {
           <section class="entry-panel" aria-label="条目详情" @pointerdown="focused = detailSide" @focusin="focused = detailSide">
             <div class="entry-panel-heading">
               <el-text tag="strong">条目详情</el-text>
-              <el-button text :icon="Close" aria-label="关闭底部面板" title="关闭底部面板" @click="detailsOpen = false; externalOpen = null" />
+              <el-button text :icon="Close" aria-label="关闭底部面板" title="关闭底部面板" @click="detailsOpen = false" />
             </div>
             <el-scrollbar class="entry-panel-scroll">
               <div class="details">
@@ -938,7 +1090,7 @@ onUnmounted(() => {
                            :key="active.id + detail.id + detail.kind + detail.revision" :workspace-id="active.id"
                            :entry-id="detail.id" :entry-path="detail.path" :kind="detail.kind"
                            :target-kind="detail.targetKind" :directory="panes[detailSide].directory"
-                           :open-request="externalOpen?.id === detail.id ? externalOpen.request : 0" @changed="run(reloadAll)" />
+                           :open-request="0" @changed="run(reloadAll)" />
         <el-card v-if="preview" shadow="never" header="文本预览"><pre class="text-preview">{{ preview }}</pre></el-card>
               </div>
             </el-scrollbar>
@@ -948,7 +1100,7 @@ onUnmounted(() => {
 
       <el-scrollbar v-if="visited.has('devices')" v-show="view === 'devices'" class="tool-view">
         <DevicePanel :workspace-id="workspaceId" :directory="currentPane.directory"
-                     @joined="space => run(async () => { await getSpaces(); await show(space) })" />
+                     @joined="space => run(async () => { await getSpaces(); await openPane(focused, space.id) })" />
       </el-scrollbar>
       <el-scrollbar v-if="view === 'ai'" class="tool-view">
         <AiPanel :key="workspaceId" :workspace-id="workspaceId" :results-revision="analysisRevision" @changed="run(reloadAll)" />
@@ -966,25 +1118,28 @@ onUnmounted(() => {
                  @command="contextCommand(String($event))">
       <template #dropdown>
         <el-dropdown-menu aria-label="文件操作">
-          <template v-if="context?.entry">
-            <el-dropdown-item command="open" data-file-command="open" :icon="Folder" :disabled="!copyable(context.entry)">打开</el-dropdown-item>
+          <el-dropdown-item v-if="context?.entry" command="open" data-file-command="open" :icon="Folder"
+                            :disabled="context.entry.externalPath !== undefined
+                              ? !context.entry.directory && panes[context.side].link?.offline
+                              : !copyable(context.entry, context.side)">打开</el-dropdown-item>
+          <template v-if="context?.entry && context.entry.externalPath === undefined">
             <el-dropdown-item command="details" data-file-command="details" :icon="View">查看详情</el-dropdown-item>
             <el-dropdown-item command="analyze" data-file-command="analyze" :icon="MagicStick"
-                              :disabled="contextEntries.some(item => !canAnalyze(item)) || !contextEntries.length">AI 分析</el-dropdown-item>
+                              :disabled="contextEntries.some(item => !canAnalyze(item, context?.side)) || !contextEntries.length">AI 分析</el-dropdown-item>
             <el-dropdown-item command="cut" data-file-command="cut" :icon="Scissor" divided
-                              :disabled="!contextEntries.length || !contextEntries.every(copyable)">剪切</el-dropdown-item>
+                              :disabled="!contextEntries.length || !contextEntries.every(item => copyable(item, context?.side))">剪切</el-dropdown-item>
             <el-dropdown-item command="copy" data-file-command="copy" :icon="CopyDocument"
-                              :disabled="!contextEntries.length || !contextEntries.every(copyable)">复制</el-dropdown-item>
+                              :disabled="!contextEntries.length || !contextEntries.every(item => copyable(item, context?.side))">复制</el-dropdown-item>
           </template>
-          <el-dropdown-item command="paste" data-file-command="paste" :icon="Document"
-                            :disabled="!canPaste || !!(context?.entry && !inWorkspace(context.entry))">粘贴</el-dropdown-item>
-          <template v-if="context?.entry">
+          <el-dropdown-item v-if="context?.entry?.externalPath === undefined" command="paste" data-file-command="paste" :icon="Document"
+                            :disabled="!canPaste || !!(context?.entry && !inWorkspace(context.entry, context.side))">粘贴</el-dropdown-item>
+          <template v-if="context?.entry && context.entry.externalPath === undefined">
             <el-dropdown-item command="rename" data-file-command="rename" :icon="Edit"
-                              :disabled="contextEntries.length !== 1 || !copyable(context.entry)">重命名</el-dropdown-item>
+                              :disabled="contextEntries.length !== 1 || !copyable(context.entry, context.side)">重命名</el-dropdown-item>
             <el-dropdown-item command="move" data-file-command="move" :icon="Folder"
-                              :disabled="contextEntries.length !== 1 || !copyable(context.entry)">移动到文件夹</el-dropdown-item>
+                              :disabled="contextEntries.length !== 1 || !copyable(context.entry, context.side)">移动到文件夹</el-dropdown-item>
             <el-dropdown-item command="recycle" data-file-command="recycle" :icon="Delete" divided
-                              :disabled="!contextEntries.length || !contextEntries.every(copyable)">删除</el-dropdown-item>
+                              :disabled="!contextEntries.length || !contextEntries.every(item => copyable(item, context?.side))">删除</el-dropdown-item>
           </template>
         </el-dropdown-menu>
       </template>

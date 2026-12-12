@@ -88,11 +88,13 @@ def register_integrations(command, registry, jobs, device_dir, require_workspace
     def ai_workspace(*, scope, workspaceId, action, values, context):
         require_workspace(context, workspaceId)
         service = analysis()
+        if action == "videoInfo":
+            return service.video_info(workspaceId, values["entryId"])
         if action == "preview":
-            return service.preview(workspaceId, values["entryIds"], values.get("directoryId"))
+            return service.preview(workspaceId, values["entryIds"], values.get("directoryId"), clip=values.get("clip"))
         if action == "analyze":
             return service.analyze(workspaceId, values["entryIds"], directory_id=values.get("directoryId"),
-                                   preview_token=values["previewToken"])
+                                   preview_token=values["previewToken"], clip=values.get("clip"))
         if action == "suggestions":
             return service.suggestions(workspaceId, values.get("entryId"))
         if action == "review":

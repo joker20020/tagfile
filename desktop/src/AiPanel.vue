@@ -1,18 +1,21 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { Check, Connection, Document, FolderOpened, List, Lock, MagicStick, Refresh, Setting, View, Warning } from '@element-plus/icons-vue'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { Check, Connection, Document, FolderOpened, List, Lock, MagicStick, Refresh, Setting, VideoCamera, View, Warning } from '@element-plus/icons-vue'
 import { bridge } from './bridge'
 import { notify } from './notify'
 
 interface Model { endpoint: string; model: string; hasKey: boolean }
+interface Clip { start: number; end: number }
+interface VideoInfo { duration: number; maxClipSeconds: number; maxFrames: number }
 interface Suggestion {
   id: string; entryId: string; kind: string; key: string; value: unknown; status: string
-  evidence?: { excerpt?: string; page?: number | null; segment?: number | null }
+  evidence?: { excerpt?: string; page?: number | null; segment?: number | null; timeSeconds?: number }
   source?: { model?: string }
 }
 interface Preview { entryId: string; path?: string; model?: string; endpoint?: string; error?: string;
+  coverage?: { clip?: Clip };
   segments?: { page?: number; segment: number; text: string }[];
-  images?: { page?: number; width: number; height: number; data: string }[] }
+  images?: { page?: number; timeSeconds?: number; width: number; height: number; data: string }[] }
 const props = withDefaults(defineProps<{ workspaceId: string; entryIds?: string[]; directoryId?: string | null;
   targetLabel?: string; canBindExternal?: boolean; contextual?: boolean; resultsRevision: number }>(),
   { entryIds: () => [], directoryId: null, targetLabel: '', canBindExternal: false, contextual: false })
@@ -28,6 +31,13 @@ const autoWrite = ref(false)
 const allowExternal = ref(false)
 const previews = ref<Preview[]>([])
 const previewToken = ref('')
+// The isolated IPC frame must be able to structured-clone the approved range.
+const previewClip = shallowRef<Readonly<Clip> | null>(null)
+const videoInfo = ref<VideoInfo | null>(null)
+const videoProbeBusy = ref(false)
+const videoProbeError = ref(false)
+const clipStart = ref<number | null>(null)
+const clipEnd = ref<number | null>(null)
 const approved = ref(false)
 const suggestions = ref<Suggestion[]>([])
 const previewedIds = ref<string[]>([])
@@ -44,6 +54,25 @@ const scopedSuggestions = computed(() => {
   return suggestions.value.filter(suggestion => ids.has(suggestion.entryId))
 })
 const pendingCount = computed(() => scopedSuggestions.value.filter(suggestion => suggestion.status === 'pending').length)
+const probeEntryId = computed(() => props.contextual && props.entryIds.length === 1 ? props.entryIds[0] : '')
+const clipError = computed(() => {
+  const info = videoInfo.value
+  const start = clipStart.value
+  const end = clipEnd.value
+  if (!info) return ''
+  if (start == null || end == null || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > info.duration || start >= end) {
+    return '请选择有效时间段，结束时间须晚于开始时间。'
+  }
+  return end - start > info.maxClipSeconds ? `分析片段最长 ${info.maxClipSeconds} 秒。` : ''
+})
+const selectedClip = computed<Clip | null>(() => videoInfo.value && !clipError.value && clipStart.value != null && clipEnd.value != null
+  ? { start: clipStart.value, end: clipEnd.value } : null)
+const rangeValue = computed(() => [clipStart.value ?? 0, clipEnd.value ?? videoInfo.value?.duration ?? 0])
+const frameCount = computed(() => previews.value.reduce((count, item) => count + (item.images?.length ?? 0), 0))
+const canPreview = computed(() => !busy.value && !videoProbeBusy.value && !videoProbeError.value &&
+  (videoInfo.value ? Boolean(settings.value.vision && selectedClip.value) : modelCount.value > 0))
+let videoProbeVersion = 0
+let previewVersion = 0
 
 async function call<T>(action: string, values: Record<string, unknown> = {}, workspace = false) {
   const args = { scope: 'active', action, values, ...(workspace ? { workspaceId: props.workspaceId } : {}) }
@@ -56,6 +85,45 @@ async function run(work: () => Promise<void>) {
   try { await work() }
   catch { notify('error', 'AI 操作未完成。请检查模型能力、凭据、文件状态及授权范围。') }
   finally { busy.value = false }
+}
+
+function formatTime(seconds: number) {
+  const milliseconds = Math.round(seconds * 1000)
+  const whole = Math.floor(milliseconds / 1000)
+  const hours = Math.floor(whole / 3600)
+  const minutes = String(Math.floor(whole / 60) % 60).padStart(2, '0')
+  const clockSeconds = String(whole % 60).padStart(2, '0')
+  const fractional = milliseconds % 1000
+  const fraction = fractional ? `.${String(fractional).padStart(3, '0').replace(/0+$/, '')}` : ''
+  return `${hours ? `${hours}:` : ''}${minutes}:${clockSeconds}${fraction}`
+}
+
+function setSliderRange(value: number | number[]) {
+  if (!Array.isArray(value) || value.length !== 2) return
+  clipStart.value = value[0]
+  clipEnd.value = value[1]
+}
+
+async function probeVideo() {
+  const version = ++videoProbeVersion
+  const entryId = probeEntryId.value
+  videoInfo.value = null
+  videoProbeError.value = false
+  videoProbeBusy.value = Boolean(props.workspaceId && entryId)
+  clipStart.value = null
+  clipEnd.value = null
+  if (!videoProbeBusy.value) return
+  try {
+    const info = await call<VideoInfo | null>('videoInfo', { entryId }, true)
+    if (version !== videoProbeVersion || !info) return
+    videoInfo.value = info
+    clipStart.value = 0
+    clipEnd.value = Math.min(info.duration, info.maxClipSeconds)
+  } catch {
+    if (version === videoProbeVersion) videoProbeError.value = true
+  } finally {
+    if (version === videoProbeVersion) videoProbeBusy.value = false
+  }
 }
 
 function showModel() {
@@ -94,20 +162,26 @@ async function configure() {
     settings.value = await call('configure', { role: role.value, endpoint: endpoint.value, model: model.value,
       ...(apiKey.value ? { apiKey: apiKey.value } : {}) })
     showModel()
+    clearPreview()
     notify('success', '模型配置已保存。')
   })
 }
 
 async function preview() {
+  if (!canPreview.value) return
   await run(async () => {
-    approved.value = false
+    clearPreview()
+    const version = previewVersion
+    const clip = selectedClip.value
     const result = await call<{ entries: Preview[]; token: string | null }>('preview', {
-      entryIds: props.entryIds, directoryId: props.directoryId,
+      entryIds: [...props.entryIds], directoryId: props.directoryId, ...(clip && { clip }),
     }, true)
+    if (version !== previewVersion) return
     previews.value = result.entries
     previewedIds.value = previews.value.filter(item => !item.error).map(item => item.entryId)
     previewSections.value = result.entries.map(item => item.entryId)
     previewToken.value = result.token ?? ''
+    previewClip.value = clip
     if (!result.entries.length) notify('info', '所选范围内没有可分析的文件。')
   })
 }
@@ -116,7 +190,7 @@ async function analyze() {
   if (!approved.value || !previewToken.value) return
   await run(async () => {
     await call('analyze', { entryIds: previews.value.filter(item => !item.error).map(item => item.entryId),
-      directoryId: props.directoryId, previewToken: previewToken.value }, true)
+      directoryId: props.directoryId, previewToken: previewToken.value, ...(previewClip.value && { clip: previewClip.value }) }, true)
     clearPreview()
     notify('success', '已加入分析任务，完成后可刷新建议列表。')
   })
@@ -138,13 +212,17 @@ async function savePermission() {
   await run(async () => {
     await call('permission', { directoryId: props.directoryId, background: background.value,
       autoWrite: autoWrite.value, allowExternal: allowExternal.value }, true)
+    clearPreview()
+    if (props.canBindExternal) await probeVideo()
     notify('success', '空间授权已保存。')
   })
 }
 
 function clearPreview() {
+  previewVersion += 1
   approved.value = false
   previewToken.value = ''
+  previewClip.value = null
   previews.value = []
   previewSections.value = []
 }
@@ -157,7 +235,8 @@ watch(() => props.workspaceId, () => {
   editing.value = ''
   void run(reload)
 }, { immediate: true })
-watch(() => [props.entryIds.join(','), props.directoryId], clearPreview)
+watch([() => props.entryIds.join(','), () => props.directoryId, clipStart, clipEnd], clearPreview, { flush: 'sync' })
+watch([() => props.workspaceId, probeEntryId], () => { void probeVideo() }, { immediate: true })
 watch(() => props.resultsRevision, () => {
   if (props.workspaceId) void refresh().catch(() => { /* Manual refresh remains available. */ })
 })
@@ -211,14 +290,41 @@ watch(() => props.resultsRevision, () => {
       <el-card v-if="contextual" shadow="never" aria-label="分析范围">
         <template #header>
           <div class="ai-card-heading analysis-heading">
-            <el-icon aria-hidden="true"><component :is="entryIds.length ? Document : FolderOpened" /></el-icon>
+            <el-icon aria-hidden="true"><component :is="videoInfo ? VideoCamera : entryIds.length ? Document : FolderOpened" /></el-icon>
             <div>
               <h3>分析范围</h3>
               <el-text type="info" class="analysis-target" :title="targetLabel">{{ targetLabel || '当前工作空间' }}</el-text>
             </div>
-          <el-button type="primary" :icon="View" :disabled="busy || !modelCount" @click="preview">预览分析输入</el-button>
+            <el-button type="primary" :icon="View" :disabled="!canPreview" @click="preview">{{ videoInfo ? '预览视频帧' : '预览分析输入' }}</el-button>
           </div>
         </template>
+        <el-text v-if="videoProbeBusy" type="info" role="status">正在检查文件…</el-text>
+        <el-space v-else-if="videoProbeError" wrap>
+          <el-text type="danger" role="status">无法读取文件的视频信息。</el-text>
+          <el-button :disabled="busy" @click="probeVideo">重试</el-button>
+        </el-space>
+        <section v-else-if="videoInfo" class="video-range" aria-label="视频片段">
+          <div class="video-range-heading">
+            <strong>视频片段</strong>
+            <el-text type="info">总时长 {{ formatTime(videoInfo.duration) }} · 最多预览 {{ videoInfo.maxFrames }} 帧</el-text>
+          </div>
+          <el-slider :model-value="rangeValue" range :max="videoInfo.duration" :step="0.1" :disabled="busy"
+                     range-start-label="片段起点" range-end-label="片段终点"
+                     :format-tooltip="formatTime" :format-value-text="formatTime" @update:model-value="setSliderRange" />
+          <el-form class="video-clock" label-position="top" @submit.prevent="preview">
+            <el-form-item label="开始（秒）">
+              <el-input-number v-model="clipStart" :min="0" :max="videoInfo.duration" :step="0.1" :controls="false"
+                               :disabled="busy" aria-label="视频开始秒数" />
+            </el-form-item>
+            <el-form-item label="结束（秒）">
+              <el-input-number v-model="clipEnd" :min="0" :max="videoInfo.duration" :step="0.1" :controls="false"
+                               :disabled="busy" aria-label="视频结束秒数" />
+            </el-form-item>
+          </el-form>
+          <el-text v-if="clipError" type="danger" role="status">{{ clipError }}</el-text>
+          <el-text v-else type="info">最长可选 {{ videoInfo.maxClipSeconds }} 秒。</el-text>
+          <el-alert v-if="!settings.vision" type="info" :closable="false" show-icon title="请先配置支持图像输入的多模态模型。" />
+        </section>
         <el-collapse v-if="directoryId !== null" v-model="permissionSections">
           <el-collapse-item name="permission" title="目录或链接授权">
             <template #title><span class="collapse-title"><el-icon aria-hidden="true"><Lock /></el-icon>目录或链接授权</span></template>
@@ -240,7 +346,7 @@ watch(() => props.resultsRevision, () => {
           <div class="ai-card-heading">
             <el-icon aria-hidden="true"><View /></el-icon>
             <h3>将发送的文件内容</h3>
-            <el-tag type="info" effect="plain">{{ previews.length }} 个文件</el-tag>
+            <el-tag type="info" effect="plain">{{ previewClip ? `${frameCount} 帧` : `${previews.length} 个文件` }}</el-tag>
           </div>
         </template>
         <el-collapse v-model="previewSections">
@@ -255,19 +361,24 @@ watch(() => props.resultsRevision, () => {
             <div class="ai-stack">
               <el-alert v-if="item.error" :title="item.error" type="error" :closable="false" show-icon />
               <el-text v-else-if="item.endpoint" type="info" class="preview-endpoint">发送至 <code>{{ item.endpoint }}</code></el-text>
+              <el-text v-if="item.coverage?.clip" type="info">
+                时间范围 {{ formatTime(item.coverage.clip.start) }}–{{ formatTime(item.coverage.clip.end) }}
+              </el-text>
               <pre v-for="segment in item.segments" :key="segment.segment" class="preview-segment">{{ segment.text }}</pre>
-              <div v-if="item.images?.length" class="preview-images">
+              <div v-if="item.images?.length" class="preview-images" :class="{ 'preview-video': item.coverage?.clip }">
                 <figure v-for="(image, index) in item.images" :key="index">
-                  <el-image class="analysis-preview" :src="image.data" fit="contain" :alt="'待分析图像 ' + (image.page ?? index + 1)" />
-                  <figcaption>{{ image.width }} × {{ image.height }}<span v-if="image.page"> · 页 {{ image.page }}</span></figcaption>
+                  <el-image class="analysis-preview" :src="image.data" fit="contain"
+                            :alt="image.timeSeconds != null ? `视频帧 ${formatTime(image.timeSeconds)}` : '待分析图像 ' + (image.page ?? index + 1)" />
+                  <figcaption v-if="image.timeSeconds != null"><strong>{{ formatTime(image.timeSeconds) }}</strong> · {{ image.width }} × {{ image.height }}</figcaption>
+                  <figcaption v-else>{{ image.width }} × {{ image.height }}<span v-if="image.page"> · 页 {{ image.page }}</span></figcaption>
                 </figure>
               </div>
             </div>
           </el-collapse-item>
         </el-collapse>
-        <div class="ai-approval">
-          <el-checkbox v-model="approved">将上述内容发送到所列模型</el-checkbox>
-          <el-button type="primary" :icon="MagicStick" :disabled="busy || !approved || !previews.some(item => !item.error)"
+        <div v-if="previewToken" class="ai-approval">
+          <el-checkbox v-model="approved">{{ previewClip ? '将上述视频帧发送到所列模型' : '将上述内容发送到所列模型' }}</el-checkbox>
+          <el-button type="primary" :icon="MagicStick" :disabled="busy || !approved"
                      @click="analyze">开始分析</el-button>
         </div>
       </el-card>
@@ -297,7 +408,8 @@ watch(() => props.resultsRevision, () => {
                 <div v-if="suggestion.evidence || suggestion.source?.model" class="suggestion-evidence">
                   <el-space wrap>
                     <el-icon aria-hidden="true"><Document /></el-icon>
-                    <el-text v-if="suggestion.evidence?.page != null" type="info">第 {{ suggestion.evidence.page }} 页</el-text>
+                    <el-text v-if="suggestion.evidence?.timeSeconds != null" type="info">视频帧 {{ formatTime(suggestion.evidence.timeSeconds) }}</el-text>
+                    <el-text v-else-if="suggestion.evidence?.page != null" type="info">第 {{ suggestion.evidence.page }} 页</el-text>
                     <el-text v-if="suggestion.evidence?.segment != null" type="info">第 {{ suggestion.evidence.segment }} 段</el-text>
                     <el-text v-if="suggestion.source?.model" type="info">{{ suggestion.source.model }}</el-text>
                   </el-space>
@@ -358,6 +470,15 @@ watch(() => props.resultsRevision, () => {
 .preview-images figure { margin: 0; }
 .analysis-preview { width: 100%; height: 9rem; }
 .preview-images figcaption { font-size: var(--el-font-size-small); color: var(--el-text-color-secondary); }
+.video-range { display: grid; gap: 8px; padding: 0 3px 4px; }
+.video-range-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; }
+.video-range > :deep(.el-slider) { width: auto; margin-inline: 8px; }
+.video-clock { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.video-clock :deep(.el-form-item) { margin: 0; }
+.video-clock :deep(.el-input-number) { width: 100%; }
+.preview-video { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
+.preview-video .analysis-preview { height: auto; aspect-ratio: 16 / 9; background: var(--el-fill-color-light); }
+.preview-video figcaption { margin-block-start: 3px; font-variant-numeric: tabular-nums; }
 .ai-approval { margin-top: 12px; flex-wrap: wrap; justify-content: space-between; }
 .suggestions { list-style: none; padding: 0; margin: 0; }
 .suggestion-status { margin-left: auto; }

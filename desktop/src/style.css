@@ -61,6 +61,25 @@ body { margin: 0; overflow: hidden; }
 }
 .file-layout { flex: 1; min-height: 0; }
 .file-layout > .el-splitter-panel { min-height: 0; overflow: hidden; }
+.file-layout > .el-splitter-bar,
+.file-panes > .el-splitter-bar {
+  background: var(--el-bg-color-page);
+}
+.file-layout > .el-splitter-panel:has(+ .el-splitter-bar) { padding-block-end: 5px; }
+.file-layout > .el-splitter-bar + .el-splitter-panel { padding-block-start: 5px; }
+.file-panes > .el-splitter-panel:has(+ .el-splitter-bar) { padding-inline-end: 5px; }
+.file-panes > .el-splitter-bar + .el-splitter-panel { padding-inline-start: 5px; }
+.file-layout > .el-splitter-bar .el-splitter-bar__dragger::before,
+.file-panes > .el-splitter-bar .el-splitter-bar__dragger::before {
+  background-color: var(--el-border-color-dark);
+  border-radius: 4px;
+}
+.file-layout > .el-splitter-bar .el-splitter-bar__dragger-vertical::before { width: 56px; height: 3px; }
+.file-panes > .el-splitter-bar .el-splitter-bar__dragger-horizontal::before { width: 3px; height: 48px; }
+.file-layout > .el-splitter-bar:hover .el-splitter-bar__dragger::before,
+.file-panes > .el-splitter-bar:hover .el-splitter-bar__dragger::before {
+  background-color: var(--el-color-primary);
+}
 .file-view { display: flex; height: 100%; flex-direction: column; min-height: 0; gap: 8px; }
 .file-toolbar {
   display: flex;
@@ -90,7 +109,10 @@ body { margin: 0; overflow: hidden; }
   border-color: var(--el-color-primary);
   box-shadow: inset 0 0 0 1px var(--el-color-primary);
 }
-.pane-heading, .pane-controls, .pane-footer { display: flex; align-items: center; min-width: 0; gap: 5px; }
+.pane-heading, .pane-controls, .pane-footer, .pane-workspace { display: flex; align-items: center; min-width: 0; gap: 5px; }
+.pane-workspace { padding-bottom: 6px; border-bottom: 1px solid var(--el-border-color-lighter); }
+.pane-workspace .el-tag { flex-shrink: 0; }
+.pane-workspace .el-select { min-width: 0; width: min(100%, 210px); }
 .pane-heading > *, .pane-controls > * { flex-shrink: 0; }
 .pane-heading .pane-breadcrumb { flex: 1; min-width: 0; overflow: hidden; }
 .pane-breadcrumb .el-breadcrumb__item, .pane-breadcrumb .el-button { max-width: 100%; }

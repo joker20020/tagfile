@@ -47,6 +47,10 @@ def read_content(path):
 
 
 def content_digest(path):
+    from .video import VIDEO_FORMATS, video_digest
+
+    if path.suffix.casefold() in VIDEO_FORMATS:
+        return video_digest(path)
     return sha256(read_content(path)).hexdigest()
 
 
@@ -151,8 +155,23 @@ def _extract_pdf(content):
     return Extracted(**result)
 
 
-def extract(path):
+def extract(path, *, clip=None):
+    from .video import VIDEO_FORMATS, VideoError, extract_clip
+
     extension = path.suffix.casefold()
+    if extension in VIDEO_FORMATS:
+        if clip is None:
+            raise ExtractionError("请先选择并预览要分析的视频时间范围。")
+        try:
+            video = extract_clip(path, clip)
+        except VideoError as error:
+            raise ExtractionError(str(error)) from None
+        frames = [{"page": image["page"], "timeSeconds": image["timeSeconds"]} for image in video["images"]]
+        coverage = {"pages": [frame["page"] for frame in frames], "totalPages": None, "truncated": True,
+                    "duration": video["duration"], "clip": {"start": clip[0], "end": clip[1]}, "frames": frames}
+        return Extracted("vision", [], video["images"], coverage, video["digest"])
+    if clip is not None:
+        raise ExtractionError("仅视频可以选择时间范围。")
     if extension not in TEXT_EXTENSIONS | IMAGE_EXTENSIONS | {".pdf"}:
         raise ExtractionError("文件格式暂不支持 AI 分析。")
     content = read_content(path)

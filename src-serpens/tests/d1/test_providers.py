@@ -1,8 +1,10 @@
+from base64 import b64decode
 from concurrent.futures import CancelledError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 from threading import Thread
-from time import sleep
+from time import monotonic, sleep
 
 import pytest
 
@@ -227,3 +229,130 @@ def test_active_agent_request_can_be_cancelled(tmp_path, completions_server):
 
     assert len(calls) == 1
     assert "A cabin" not in json.dumps(calls[0][1])
+
+
+def _video_service(tmp_path):
+    import av
+    from PIL import Image
+    from tagfile.ai.analyze import AnalysisService
+    from tagfile.jobs import Jobs
+    from tagfile.workspace.registry import WorkspaceRegistry
+
+    media = tmp_path / "media"
+    media.mkdir()
+    path = media / "sample.mp4"
+    with av.open(str(path), "w") as container:
+        stream = container.add_stream("mpeg4", rate=10)
+        stream.cctx.width, stream.cctx.height = (64, 48)
+        stream.cctx.pix_fmt = "yuv420p"
+        audio = container.add_stream("aac", rate=8000)
+        audio.cctx.layout = "mono"
+        for color in ("red", "lime", "blue", "yellow"):
+            for _ in range(10):
+                video_frame = av.VideoFrame.from_image(Image.new("RGB", (64, 48), color))
+                container.mux(stream.encode(video_frame))
+        container.mux(stream.encode(None))
+        for index in range(32):
+            audio_frame = av.AudioFrame(format="fltp", layout="mono", samples=1024)
+            audio_frame.sample_rate = 8000
+            audio_frame.pts = index * 1024
+            audio_frame.planes[0].update(bytes(audio_frame.planes[0].buffer_size))
+            container.mux(audio.encode(audio_frame))
+        container.mux(audio.encode(None))
+
+    device = tmp_path / "device"
+    registry = WorkspaceRegistry(device)
+    jobs = Jobs(device)
+    workspace_id = registry.open(media).id
+    entry = registry.store(workspace_id).list_entries("", 0, 10)["entries"][0]
+    return AnalysisService(device, registry, jobs), jobs, workspace_id, entry["id"], path
+
+
+def _wait_for_video_job(jobs, job):
+    until = monotonic() + 15
+    while monotonic() < until:
+        job = jobs.get(job["workspaceId"], job["id"])
+        if job["status"] not in {"queued", "running"}:
+            return job
+        sleep(0.02)
+    pytest.fail(f"Video analysis did not finish: {job}")
+
+
+def _frame_color(data):
+    from PIL import Image
+
+    with Image.open(BytesIO(b64decode(data.split(",", 1)[1]))) as frame:
+        pixel = frame.convert("RGB").getpixel((2, 2))
+    if pixel[0] > 190 and pixel[1] > 190:
+        return "yellow"
+    return ("red", "green", "blue")[max(range(3), key=lambda channel: pixel[channel])]
+
+
+def test_only_approved_video_clip_frames_reach_the_vision_agent(tmp_path, completions_server):
+    service, jobs, space, entry, _ = _video_service(tmp_path)
+    endpoint, calls = completions_server
+    try:
+        info = service.video_info(space, entry)
+        assert info["duration"] == pytest.approx(4.0)
+        assert calls == []
+        service.configure("vision", endpoint, "vision-model")
+        assert service.preview(space, [entry])["token"] is None
+        assert service.preview(space, [entry], clip={"start": 0, "end": 4.1})["token"] is None
+        clip = {"start": 1.1, "end": 2.9}
+        approval = service.preview(space, [entry], clip=clip)
+
+        assert calls == []
+        preview = approval["entries"][0]
+        assert preview["role"] == "vision"
+        assert preview["coverage"]["clip"] == clip
+        assert 2 <= len(preview["images"]) <= info["maxFrames"]
+        assert all(clip["start"] <= image["timeSeconds"] <= clip["end"] for image in preview["images"])
+        assert {_frame_color(image["data"]) for image in preview["images"]} == {"green", "blue"}
+
+        with pytest.raises(PermissionError):
+            service.analyze(space, [entry], preview_token=approval["token"], clip={"start": 0.5, "end": 2.9})
+        with pytest.raises(PermissionError):
+            service.analyze(space, [entry], clip=clip)
+        with pytest.raises(PermissionError):
+            service.analyze(space, [entry], preview_token=approval["token"], clip=clip, background=True)
+
+        job = _wait_for_video_job(jobs, service.analyze(space, [entry], preview_token=approval["token"], clip=clip))
+        assert job["status"] == "completed", job
+        assert [request["model"] for _, request in calls] == ["vision-model"] * 3
+        sent_blocks = [part for message in calls[1][1]["messages"] if isinstance(message["content"], list)
+                       for part in message["content"] if part.get("type") == "image_url"]
+        assert len(sent_blocks) == len(preview["images"])
+        assert {_frame_color(part["image_url"]["url"]) for part in sent_blocks} == {"green", "blue"}
+        assert "data:audio/" not in json.dumps(calls)
+        assert "data:video/" not in json.dumps(calls)
+        suggestion = service.suggestions(space, entry)[0]
+        assert suggestion["evidence"]["timeSeconds"] == preview["images"][0]["timeSeconds"]
+        repeated = _wait_for_video_job(jobs, service.analyze(space, [entry], preview_token=approval["token"], clip=clip))
+        assert repeated["result"]["entries"][0]["status"] == "cached"
+        assert len(calls) == 3
+
+        different_clip = {"start": 3, "end": 4}
+        different = service.preview(space, [entry], clip=different_clip)
+        next_job = service.analyze(space, [entry], clip=different_clip, preview_token=different["token"])
+        assert _wait_for_video_job(jobs, next_job)["result"]["entries"][0]["status"] == "completed"
+        assert len(calls) == 6
+    finally:
+        jobs._executor.shutdown(wait=True)
+
+
+def test_replaced_video_is_not_sent_after_local_preview(tmp_path, completions_server):
+    service, jobs, space, entry, path = _video_service(tmp_path)
+    endpoint, calls = completions_server
+    try:
+        service.configure("vision", endpoint, "vision-model")
+        clip = {"start": 1, "end": 2}
+        approval = service.preview(space, [entry], clip=clip)
+        with path.open("ab") as stream:
+            stream.write(b"changed after preview")
+
+        job = _wait_for_video_job(jobs, service.analyze(space, [entry], preview_token=approval["token"], clip=clip))
+
+        assert job["result"]["entries"][0]["status"] == "stale", job
+        assert calls == []
+    finally:
+        jobs._executor.shutdown(wait=True)
