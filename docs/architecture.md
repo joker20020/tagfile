@@ -37,7 +37,7 @@
 | 界面 | **Vue 3、TypeScript、CSS、Vite** | 目录树、文件视图、标签面板和属性编辑器采用 Vue 单文件组件，以 Composition API 管理选择状态和异步查询。Vite 将组件编译为本地静态资源，由 Serpens 在 WebView2 中加载。Node.js 用于开发与构建。[Vue 与 TypeScript](https://vuejs.org/guide/typescript/overview.html) · [Vite 静态构建](https://vite.dev/guide/build) |
 | 应用核心与文件操作 | **CPython 3.12 x64、pathlib、os、shutil、Win32 API** | Python 实现扫描和文件操作。Windows 适配层接入原生目录选择器、系统默认打开及 `ReadDirectoryChangesW` 变更通知。通知溢出后按目录重扫。[Windows 目录变更通知](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-readdirectorychangesw) |
 | 本地存储与搜索 | **SQLite（Python sqlite3）、UTF-8 JSON** | SQLite 为目录、标签和自定义字段建立本机查询索引。JSON 保存工作空间的可移植记录、链接及变更历史。实际文件保留在用户的目录结构中。 |
-| 设备同步 | **Python asyncio、TCP、双向 TLS、cryptography、SHA-256** | Tagfile 自研协议交换变更记录和文件分块，负责设备授权、断点续传和离线合并。标准库 `ssl` 承担传输加密，cryptography 处理身份密钥和变更签名。 |
+| 设备同步 | **Python 后台线程与有界作业、TCP、双向 TLS、cryptography、SHA-256** | Tagfile 自研协议交换变更记录和文件分块，负责设备授权、断点续传和离线合并。标准库 `ssl` 承担传输加密，cryptography 处理身份密钥和变更签名。 |
 | AI 文件理解 | **AgentScope 2.0（Python SDK）、Pillow、pypdfium2** | Tagfile 提取文本或图像，由 AgentScope 调用用户配置的模型并返回结构化标签和字段建议。Pillow 处理图片，pypdfium2 在独立进程中提取 PDF 文字或渲染页面。模型凭据由 Windows 凭据管理器保存。[AgentScope 2.0](https://agentscope.io/blog/agentscope-faq/) · [PDFium 进程与线程约束](https://pypdfium2.readthedocs.io/en/stable/python_api.html) |
 | 构建、测试与交付 | **uv、npm、pytest、Serpens Windows 构建器、NSIS** | 分别锁定 Python 和前端依赖，构建静态界面，再打包 Windows x64 安装器。用 pytest 验证文件操作和同步协议，用真实 WebView2 验证桌面交互。 |
 
@@ -142,6 +142,8 @@ Tagfile 新空间默认保留文件原名。选择 TagSpaces 兼容模式后，�
 空间成员关系由创建空间的设备签发，按空间记录成员公钥、授权和撤销版本；普通成员可双向编辑。本机解除配对只断开本机信任；空间管理员撤销成员属于空间级变更，其他设备收到新成员清单后执行。墓碑清理使用该名单和每位在册成员签名的确认前沿。变更记录由作者签名，转发设备不能代替作者确认接收或发布新操作。未知作者、无权空间、同序号不同内容或超限输入在写入前拒绝。旧成员撤销后的待收变更以撤销记录中已接纳的作者序号为界，后续内容仅可经现有成员审阅重新导入。同步前执行名称、目标路径及目录边界校验，和本地导入共用规则。
 
 区分本机的“可重建索引”和“持久状态”：副本选择、绑定映射、配对和最近确认的检查点必须保存在独立的设备状态库。只丢失索引可以直接重建；设备状态也损坏时进入重新绑定和盘点流程，缺失的本地正文一律先显示待核实。元数据检查点按版本向量标记覆盖范围，接收端只在验证清单完整后切换检查点。
+
+Tagfile 0.3.0 使用同步协议 1.1，握手验证两端支持墓碑清理与完整重新引导。墓碑默认保留 30 天，空间创建者在同步及监听期间评估当前成员的签名确认。清理回收区和同步记录正文后，仍保留签名的因果摘要。设备重新获邀时换用新的写入代号，在新空目录校验完整检查点后取得签名回执。旧目录及其内容保留在原位，收到回执的新代号只从批准的目录发布变更。
 
 ## 7. AI 文件理解
 
