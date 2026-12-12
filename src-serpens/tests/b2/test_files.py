@@ -37,6 +37,55 @@ def test_copy_keeps_metadata_but_gets_a_new_id(space):
     assert copied["tags"] == ["travel"]
 
 
+def test_purge_requires_recycling_and_keeps_the_sync_tombstone(space):
+    from tagfile.catalog.compat import Sidecar
+
+    source = space.root / "draft.txt"
+    source.write_text("discard")
+    Sidecar(source).write(["草稿"])
+    [entry] = space.list_entries("", 0, 10)["entries"]
+    id_ = entry["id"]
+    with pytest.raises(ValueError, match="回收区"):
+        space.files.purge(id_, str(uuid4()))
+    assert source.read_text() == "discard"
+
+    space.files.recycle(id_, str(uuid4()))
+    recycled = space.root / ".tagfile" / "trash" / id_
+    assert Sidecar(recycled).path.is_file()
+    operation = str(uuid4())
+    assert space.files.purge(id_, operation) == {"purged": True}
+    assert space.files.purge(id_, operation) == {"purged": True}
+    assert not recycled.exists()
+    assert not Sidecar(recycled).path.exists()
+    assert space.files.trash() == []
+    assert space._metadata(space._internal)[id_]["deleted"]
+    with pytest.raises(FileNotFoundError):
+        space.files.restore(id_, str(uuid4()))
+
+
+def test_interrupted_folder_purge_finishes_on_reopen(space, tmp_path, monkeypatch):
+    from tagfile.workspace import files
+
+    folder = space.root / "folder"
+    folder.mkdir()
+    (folder / "nested.txt").write_text("discard")
+    [entry] = space.list_entries("", 0, 10)["entries"]
+    space.files.recycle(entry["id"], str(uuid4()))
+    operation = str(uuid4())
+
+    def interrupt(*args, **kwargs):
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(files.shutil, "rmtree", interrupt)
+        with pytest.raises(OSError, match="interrupted"):
+            space.files.purge(entry["id"], operation)
+    assert (space._internal / "purge" / operation / "nested.txt").exists()
+    reopened = WorkspaceRegistry(tmp_path / "device").store(space.workspace_id)
+    assert reopened.files.trash() == []
+    assert not (space._internal / "purge" / operation).exists()
+
+
 def test_materialize_link_keeps_entry_identity_and_original(space, tmp_path):
     external = tmp_path / "outside"
     external.mkdir()

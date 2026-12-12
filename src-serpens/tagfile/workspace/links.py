@@ -15,6 +15,9 @@ class Links:
         self.bindings = store.index_path.with_suffix(".links.json")
         self.originals = store.index_path.with_suffix(".originals.json")
 
+    def _tree_path(self, entry_id):
+        return self.store.index_path.with_suffix(".link-trees") / f"{UUID(entry_id)}.json"
+
     def _bindings(self):
         return read_json(self.bindings) if self.bindings.exists() else {}
 
@@ -33,6 +36,8 @@ class Links:
         with self.store._lock:
             descriptor = self._descriptor(self.store.entry_path(entry_id))
             target, identity = self._validate_target(external, descriptor["targetKind"])
+            if descriptor["targetKind"] == "directory":
+                self._save_tree(entry_id, target)
             links = self._bindings()
             links[entry_id] = {"path": str(target), "identity": identity}
             write_json(self.bindings, links)
@@ -69,14 +74,20 @@ class Links:
                 write_json(self.bindings, links)
         return path
 
-    def _child(self, root: Path, relative: str) -> Path:
+    @staticmethod
+    def _parts(relative: str):
         if "\\" in relative or ":" in relative or relative.startswith("/") or "\x00" in relative:
             raise ValueError("需要提供链接内的相对路径")
-        device = root.stat().st_dev
-        path = root
-        for part in PurePosixPath(relative).parts:
+        parts = PurePosixPath(relative).parts
+        for part in parts:
             if part.casefold() in {"..", ".tagfile", ".ts"} or part.startswith(".tagfile-recovery-"):
                 raise ValueError("不能访问链接之外的路径或内部目录")
+        return parts
+
+    def _child(self, root: Path, relative: str) -> Path:
+        device = root.stat().st_dev
+        path = root
+        for part in self._parts(relative):
             path /= part
             if path.is_symlink() or path.is_junction() or path.is_mount() or path.stat().st_dev != device:
                 raise ValueError("该条目指向链接之外的路径")
@@ -84,32 +95,67 @@ class Links:
             raise ValueError("目录边界已改变")
         return path
 
+    def _directory_listing(self, root, directory):
+        items, skipped = [], []
+        for child in directory.iterdir():
+            if child.name.casefold() in {".tagfile", ".ts"} or child.name.startswith(".tagfile-recovery-"):
+                continue
+            try:
+                path = self._child(root, child.relative_to(root).as_posix())
+                info = path.stat()
+                if not (S_ISDIR(info.st_mode) or S_ISREG(info.st_mode)):
+                    raise ValueError("不是普通文件或目录")
+            except (OSError, ValueError):
+                skipped.append(child.name)
+                continue
+            items.append({"name": path.name, "path": path.relative_to(root).as_posix(),
+                          "directory": S_ISDIR(info.st_mode), "size": info.st_size})
+        items.sort(key=lambda item: (not item["directory"], item["name"].casefold(), item["name"]))
+        return {"name": directory.name, "entries": items, "skipped": sorted(skipped)[:256]}
+
+    def _save_tree(self, entry_id, root):
+        saved = {}
+        pending = [""]
+        while pending:
+            relative = pending.pop()
+            try:
+                directory = self._child(root, relative)
+                listing = self._directory_listing(root, directory)
+            except (OSError, ValueError):
+                if not relative:
+                    raise
+                listing = {"name": PurePosixPath(relative).name, "entries": [], "skipped": [relative]}
+            saved[relative] = listing
+            pending.extend(item["path"] for item in listing["entries"] if item["directory"])
+        write_json(self._tree_path(entry_id), saved)
+
     def browse(self, entry_id, relative, *, offset, limit):
         if offset < 0 or not 1 <= limit <= 256:
             raise ValueError("无效的页范围")
+        relative = "/".join(self._parts(relative))
         with self.store._lock:
-            root = self.target(entry_id)
-            if not root.is_dir():
+            descriptor = self._descriptor(self.store.entry_path(entry_id))
+            if descriptor["targetKind"] != "directory":
                 raise NotADirectoryError("该链接指向文件")
-            directory = self._child(root, relative)
-            items, skipped = [], []
-            for child in directory.iterdir():
-                if child.name.casefold() in {".tagfile", ".ts"} or child.name.startswith(".tagfile-recovery-"):
-                    continue
-                try:
-                    path = self._child(root, child.relative_to(root).as_posix())
-                    info = path.stat()
-                    if not (S_ISDIR(info.st_mode) or S_ISREG(info.st_mode)):
-                        raise ValueError("不是普通文件或目录")
-                except (OSError, ValueError):
-                    skipped.append(child.name)
-                    continue
-                items.append({"name": path.name, "path": path.relative_to(root).as_posix(),
-                              "directory": S_ISDIR(info.st_mode), "size": info.st_size})
-            items.sort(key=lambda item: (not item["directory"], item["name"].casefold(), item["name"]))
-            return {"name": directory.name, "entries": items[offset:offset + limit], "total": len(items),
-                    "nextOffset": offset + limit if offset + limit < len(items) else None,
-                    "skipped": sorted(skipped)[:256]}
+            tree = self._tree_path(entry_id)
+            try:
+                root = self._bound_target(entry_id, "directory")
+            except (OSError, ValueError):
+                if not tree.is_file():
+                    raise
+                listing = read_json(tree).get(relative)
+                if listing is None:
+                    raise FileNotFoundError("保存的结构中没有此目录") from None
+                offline = True
+            else:
+                listing = self._directory_listing(root, self._child(root, relative))
+                if not tree.is_file():
+                    self._save_tree(entry_id, root)
+                offline = False
+        items = listing["entries"]
+        end = offset + limit
+        return {**listing, "entries": items[offset:end], "total": len(items),
+                "nextOffset": end if end < len(items) else None, "offline": offline}
 
     def preview(self, entry_id, relative):
         with self.store._lock:
@@ -138,6 +184,8 @@ class Links:
             if path.exists():
                 raise FileExistsError(path)
             link_id = str(uuid4())
+            if kind == "directory":
+                self._save_tree(link_id, target)
             write_json(path, {"version": 1, "entryId": link_id, "name": target.name, "targetKind": kind})
             store.remember(link_id, path.relative_to(store.root).as_posix())
             links = self._bindings()

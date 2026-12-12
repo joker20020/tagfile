@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { ArrowLeft, Close, Document, Folder, Link, Plus, Refresh, RefreshLeft, TopRight, Upload } from '@element-plus/icons-vue'
 import { bridge } from './bridge'
 import { notify } from './notify'
 
 interface ExternalEntry { path: string; name: string; directory: boolean; size: number }
-interface BrowsePage { name: string; entries: ExternalEntry[]; total: number; nextOffset: number | null; skipped: string[] }
+interface BrowsePage { name: string; entries: ExternalEntry[]; total: number; nextOffset: number | null; skipped: string[]; offline: boolean }
 interface MigrationPlan { name: string; files: number; bytes: number; directories: number; skipped: string[]; collision: boolean }
 interface Original { name: string; state: string; canRecover: boolean; skipped: string[] }
 const props = defineProps<{ workspaceId: string; entryId: string; entryPath: string; kind: string;
-                           targetKind?: string | null; directory: string }>()
+                           targetKind?: string | null; directory: string; openRequest: number }>()
 const emit = defineEmits<{ changed: [] }>()
 const folder = ref('')
 const page = ref<BrowsePage | null>(null)
@@ -23,6 +23,7 @@ const original = ref<Original | null>(null)
 const confirming = ref(false)
 const busy = ref(false)
 const previewFailed = ref(false)
+const opening = ref(false)
 
 function request<T>(command: string, args: Record<string, unknown> = {}) {
   return bridge.invoke<T>(command, { scope: 'active', workspaceId: props.workspaceId, entryId: props.entryId, ...args },
@@ -48,7 +49,7 @@ function browse(path = '', start = 0) {
 }
 
 function select(row: ExternalEntry) {
-  if (row.directory) return browse(row.path)
+  if (row.directory || page.value?.offline) return
   return run(async () => {
     current.value = row
     text.value = null
@@ -60,6 +61,18 @@ function select(row: ExternalEntry) {
       throw failure
     }
   })
+}
+
+async function openRow(row: ExternalEntry) {
+  if (row.directory) {
+    if (row.path !== folder.value) await browse(row.path)
+    return
+  }
+  if (page.value?.offline || opening.value) return
+  opening.value = true
+  try { await request('links.openChild', { path: row.path }) }
+  catch { notify('error', '无法打开外部文件。请核对链接绑定及文件是否存在。') }
+  finally { opening.value = false }
 }
 
 function sizeLabel(bytes: number) {
@@ -108,6 +121,9 @@ onMounted(async () => {
     })
   }
 })
+watch(() => props.openRequest, request => {
+  if (request && props.kind === 'link' && props.targetKind === 'directory') void browse()
+}, { immediate: true })
 </script>
 
 <template>
@@ -127,6 +143,8 @@ onMounted(async () => {
             <el-button :icon="Folder" :loading="busy" @click="browse()">展开外部目录</el-button>
           </div>
           <section v-if="page" class="linked-stack" aria-label="外部目录内容">
+            <el-alert v-if="page.offline" title="外部目录不可用，正在浏览保存的结构。连接原目录后可打开文件。"
+                      type="info" :closable="false" show-icon />
             <div class="linked-toolbar">
               <el-space :size="8" wrap>
                 <el-button v-if="folder" :icon="ArrowLeft" title="上一级" aria-label="上一级" :disabled="busy"
@@ -143,13 +161,15 @@ onMounted(async () => {
             </div>
             <div class="linked-stack">
               <div class="linked-stack">
-                <el-table :data="page.entries" row-key="path" max-height="240" empty-text="此外部文件夹中没有可浏览的条目">
+                <el-table :data="page.entries" row-key="path" max-height="240" empty-text="此外部文件夹中没有可浏览的条目"
+                          @row-dblclick="row => openRow(row as ExternalEntry)">
                   <el-table-column label="名称" min-width="140">
                     <template #default="{ row }">
-                      <el-button text :icon="row.directory ? Folder : Document" :disabled="busy" :title="row.name"
+                      <el-button text :icon="row.directory ? Folder : Document" :title="row.name"
                                  :type="current?.path === row.path ? 'primary' : 'default'"
                                  :aria-pressed="row.directory ? undefined : current?.path === row.path"
-                                 class="linked-entry" @click="select(row as ExternalEntry)">
+                                 class="linked-entry" @click="select(row as ExternalEntry)"
+                                 @keydown.enter.prevent="openRow(row as ExternalEntry)">
                         {{ row.name }}{{ row.directory ? '/' : '' }}
                       </el-button>
                     </template>
@@ -159,7 +179,7 @@ onMounted(async () => {
                   </el-table-column>
                   <el-table-column width="52" align="right">
                     <template #default="{ row }">
-                      <el-button :icon="Plus" text title="加为独立链接" :disabled="busy"
+                      <el-button :icon="Plus" text title="加为独立链接" :disabled="busy || page.offline"
                                  :aria-label="'将 ' + row.name + ' 加为独立链接'" @click="addChild(row as ExternalEntry)" />
                     </template>
                   </el-table-column>
@@ -179,7 +199,7 @@ onMounted(async () => {
                   <div class="linked-toolbar">
                     <strong :title="current.name">{{ current.name }}</strong>
                     <el-button :icon="TopRight" title="打开外部文件" aria-label="打开外部文件" :disabled="busy"
-                               @click="run(async () => { await request('links.openChild', { path: current?.path }) })" />
+                               @click="openRow(current)" />
                   </div>
                 </template>
                 <pre v-if="text !== null" class="linked-preview">{{ text }}</pre>

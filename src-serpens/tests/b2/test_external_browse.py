@@ -12,6 +12,7 @@ def linked_directory(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "folder").mkdir()
+    (outside / "folder" / "empty").mkdir()
     (outside / "folder" / "札记.txt").write_text("镜湖", encoding="utf-8")
     (outside / "separate.txt").write_text("另一份文件", encoding="utf-8")
     registry = WorkspaceRegistry(tmp_path / "device")
@@ -32,6 +33,25 @@ def test_browse_and_link_child_without_cataloguing_the_external_tree(linked_dire
     assert child["id"] != entry
     assert store.links.target(child["id"]) == outside / "folder" / "札记.txt"
     assert str(outside) not in (store.root / child["path"]).read_text(encoding="utf-8")
+
+
+def test_saved_directory_tree_is_browsable_when_the_source_is_offline(linked_directory, tmp_path, monkeypatch):
+    store, entry_id, outside = linked_directory
+    opened = []
+    monkeypatch.setattr("tagfile.workspace.links.open_default", opened.append)
+    store.links.open_child(entry_id, "folder/札记.txt")
+    assert opened == [outside / "folder" / "札记.txt"]
+    assert [path.name for path in store.root.iterdir() if not path.name.startswith(".")] == ["outside.taglink"]
+
+    outside.rename(tmp_path / "disconnected")
+    reopened = WorkspaceRegistry(tmp_path / "device").store(store.workspace_id)
+    page = reopened.links.browse(entry_id, "folder", offset=0, limit=10)
+    assert page["offline"]
+    assert [(item["name"], item["directory"]) for item in page["entries"]] == [("empty", True), ("札记.txt", False)]
+    assert reopened.links.browse(entry_id, "folder/empty", offset=0, limit=10)["total"] == 0
+    with pytest.raises(OSError):
+        reopened.links.open_child(entry_id, "folder/札记.txt")
+    assert opened == [outside / "folder" / "札记.txt"]
 
 
 def test_cannot_read_outside_or_reuse_binding_for_replaced_directory(linked_directory, tmp_path):

@@ -109,6 +109,7 @@ def register_local(command, require_workspace, jobs, pick_external, device_dir):
             )),
             "recycle": lambda: store.files.recycle(entryId, operationId),
             "restore": lambda: store.files.restore(entryId, operationId),
+            "purge": lambda: store.files.purge(entryId, operationId),
         }
         return methods[action]()
 

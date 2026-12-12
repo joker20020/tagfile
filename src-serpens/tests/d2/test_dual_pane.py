@@ -209,3 +209,25 @@ def test_file_context_menu_and_sidebar(mode, tmp_path):
         click('.el-message-box__btns .el-button--primary')
         host.wait(lambda: not (target / "计划.txt").exists(), "delete the selected file")
         assert (root / "计划.txt").is_file()
+        host.wait(idle, "recycle action complete")
+        click('[aria-label="更多空间操作"]')
+        host.wait(lambda: window.evaluate('''(() => {
+          const item = [...document.querySelectorAll(".el-dropdown-menu__item")]
+            .find(node => node.textContent.trim() === "回收区" && node.getClientRects().length);
+          if (!item) return false;
+          item.click();
+          return true;
+        })()'''), "open the recycle bin")
+        host.wait(lambda: window.evaluate('''(() => {
+          const button = [...document.querySelectorAll(".el-dialog button")]
+            .find(node => node.textContent.trim() === "永久删除" && node.getClientRects().length);
+          if (!button) return false;
+          button.click();
+          return true;
+        })()'''), "choose permanent deletion")
+        host.wait(lambda: window.evaluate('document.querySelector(".el-message-box__btns .el-button--primary")?.textContent.includes("永久删除")'),
+                  "confirm permanent deletion")
+        click('.el-message-box__btns .el-button--primary')
+        host.wait(lambda: window.evaluate('[...document.querySelectorAll(".el-dialog")].some(node => node.textContent.includes("回收区为空"))'),
+                  "the permanently deleted record is gone")
+        assert (root / "计划.txt").is_file()

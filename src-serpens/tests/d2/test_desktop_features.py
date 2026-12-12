@@ -12,7 +12,7 @@ from tagfile.workspace.registry import WorkspaceRegistry
 
 @pytest.mark.parametrize("mode", ["brownfield", "isolation"])
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
-def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path):
+def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path, monkeypatch):
     from serpens.host.windows import WindowsApp
 
     loader = os.environ.get("SERPENS_WEBVIEW2_LOADER")
@@ -32,17 +32,21 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
     [entry] = store.list_entries("", 0, 10)["entries"]
     store.field(entry["id"], "评分", "17", str(uuid4()), entry["revision"])
     store.links.add(external, "", str(uuid4()))
+    opened = []
+    monkeypatch.setattr("tagfile.workspace.links.open_default", opened.append)
     app = create_app(device_dir=device)
     with WindowsApp(Path(loader), project, tmp_path / "webview", mode,
                     commands=app.commands, topics=app.topics, visible=False) as host:
         window = host.windows["main"]
 
-        def click(selector, label):
+        def click(selector, label, event="click"):
             script = fr"""(() => {{
               const item = [...document.querySelectorAll({json.dumps(selector)})]
                 .find(node => node.getClientRects().length && node.textContent.trim().replace(/\s+/g, ' ').startsWith({json.dumps(label)}));
               if (!item || item.disabled) return false;
-              item.click(); return true;
+              if ({json.dumps(event)} === "click") item.click();
+              else item.dispatchEvent(new MouseEvent({json.dumps(event)}, {{ bubbles: true }}));
+              return true;
             }})()"""
             host.wait(lambda: window.evaluate(script), f"click {label}")
 
@@ -59,10 +63,11 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
                                 .closest('.el-select').querySelector('.el-select__wrapper').click(); null''')
             click('.el-select-dropdown__item', label)
 
-        click('[data-pane="left"] .entry-button', "archive.taglink")
-        inspect()
-        click("button", "展开外部目录")
-        click('[aria-label="外部目录内容"] button', "trip/")
+        click('[data-pane="left"] .entry-button', "archive.taglink", "dblclick")
+        click('[aria-label="外部目录内容"] button.linked-entry', "trip/", "dblclick")
+        click('[aria-label="外部目录内容"] button.linked-entry', "外部记录.txt", "dblclick")
+        host.wait(lambda: opened == [external / "trip" / "外部记录.txt"], "double-click opens the original file")
+        assert not (folder / "archive").exists()
         click('[aria-label="外部目录内容"] button', "外部记录.txt")
         host.wait(lambda: window.evaluate('document.querySelector("pre")?.textContent.includes("应用内探索")'),
                   "external file preview")

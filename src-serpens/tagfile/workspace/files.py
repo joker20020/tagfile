@@ -3,7 +3,7 @@ import os
 import shutil
 from uuid import UUID, uuid4
 
-from ..catalog.compat import transfer_sidecar
+from ..catalog.compat import Sidecar, transfer_sidecar
 from .records import read_json, write_json
 
 
@@ -242,9 +242,56 @@ class FileManager:
     def restore(self, entry_id, operation):
         return self._move("restore", entry_id, "", operation)
 
+    def purge(self, entry_id, operation):
+        store = self.store
+        with store._lock:
+            request = {"action": "purge", "entry": entry_id}
+            intent, state = self._intent(operation, request)
+            if "result" in state:
+                return state["result"]
+            target = self._private_path("trash", entry_id)
+            staging = self._private_path("purge", operation)
+            if state["status"] == "prepared":
+                row = store._metadata(store._internal).get(entry_id)
+                if not row or not row.get("deleted") or not target.exists():
+                    raise ValueError("条目不在本机回收区")
+                inventory(target)
+                state.update(status="purging", directory=row["directory"], identity=_identity(target)[:2])
+                write_json(intent, state)
+            if not state["directory"]:
+                sidecar = Sidecar(target).path
+                if any(path.is_symlink() or path.is_junction() or path.is_mount()
+                       for path in (sidecar.parent, sidecar)):
+                    raise ValueError("回收区伴随文件已被重定向")
+            if state["status"] == "purging":
+                if target.exists():
+                    if staging.exists() or _identity(target)[:2] != state["identity"]:
+                        raise ValueError("回收区条目已改变")
+                    staging.parent.mkdir(parents=True, exist_ok=True)
+                    target.rename(staging)
+                state["status"] = "retired"
+                write_json(intent, state)
+            if staging.exists():
+                if _identity(staging)[:2] != state["identity"]:
+                    raise ValueError("待删除内容已改变")
+                inventory(staging)
+                if staging.is_dir():
+                    shutil.rmtree(staging)
+                else:
+                    staging.unlink()
+            if not state["directory"]:
+                sidecar.unlink(missing_ok=True)
+            result = {"purged": True}
+            write_json(intent, {**state, "status": "complete", "result": result})
+            return result
+
     def trash(self):
         with self.store._lock:
-            return [row for row in self.store._metadata(self.store._internal).values() if row.get("deleted")]
+            parent = self.store._internal / "trash"
+            if parent.is_symlink() or parent.is_junction() or parent.is_mount():
+                raise ValueError("回收区已被重定向")
+            return [row for row in self.store._metadata(self.store._internal).values()
+                    if row.get("deleted") and (parent / str(UUID(row["id"]))).exists()]
 
     def _private_path(self, directory, identity):
         parent = self.store._internal / directory
@@ -272,6 +319,9 @@ class FileManager:
             data = read_json(intent)
             request = data["request"]
             try:
+                if request.get("action") == "purge" and data["status"] in {"purging", "retired"}:
+                    self.purge(request["entry"], intent.stem)
+                    continue
                 if data["status"] == "prepared" and request.get("action") in {"move", "recycle", "restore"}:
                     source, target = self._resume_paths(data)
                     if source.exists() or not target.exists() or _identity(target)[:2] != data.get("sourceIdentity", [])[:2]:

@@ -73,6 +73,8 @@ const detailsOpen = ref(false)
 const detailSize = ref<number | string>('40%')
 const detailSide = ref<Side>('left')
 const detail = computed(() => panes[detailSide.value].selected)
+const externalOpen = shallowRef<{ id: string; request: number } | null>(null)
+let externalRequest = 0
 const analysisOpen = ref(false)
 const analysisTarget = shallowRef<AnalysisTarget | null>(null)
 const analysisRevision = ref(0)
@@ -111,6 +113,7 @@ function changeView(target: string) {
   view.value = target as ViewName
   visited.value.add(view.value)
   detailsOpen.value = false
+  externalOpen.value = null
   catalogOpen.value = false
   contextMenu.value?.handleClose()
 }
@@ -214,6 +217,7 @@ async function show(space: Space | null) {
   focused.value = 'left'
   across.value = false
   detailsOpen.value = catalogOpen.value = trashOpen.value = operationOpen.value = false
+  externalOpen.value = null
   analysisOpen.value = false
   fields.value = []
   lastEdit.value = null
@@ -306,6 +310,10 @@ async function openEntry(side: Side, entry: Entry) {
   await selectEntry(side, entry)
   if (!inWorkspace(entry)) return
   if (entry.directory) await navigate(side, entry.path)
+  else if (entry.kind === 'link' && entry.targetKind === 'directory' && entry.contentState !== 'notDownloaded') {
+    externalOpen.value = { id: entry.id, request: ++externalRequest }
+    await inspect(side)
+  }
   else if (entry.contentState !== 'notDownloaded') await run(async () => { await operate('entries.open', { entryId: entry.id }) })
 }
 
@@ -316,7 +324,7 @@ async function inspect(side: Side) {
   focused.value = side
   preview.value = ''
   detailsOpen.value = true
-  if (!entry.directory && entry.contentState !== 'notDownloaded') {
+  if (!entry.directory && entry.targetKind !== 'directory' && entry.contentState !== 'notDownloaded') {
     try {
       const result = await operate<{ text: string | null }>('entries.preview', { entryId: entry.id })
       if (detail.value?.id === entry.id && detailsOpen.value) preview.value = result.text ?? ''
@@ -419,6 +427,23 @@ async function fileCommand(command: string) {
   if (command === 'trash') await run(async () => { trash.value = await operate<Entry[]>('entries.trash'); trashOpen.value = true })
   else if (command === 'scan') await run(async () => { await operate('entries.scan'); notify('success', '已提交扫描任务。') })
   else if (command === 'forget') await forget()
+}
+
+async function purgeEntry(entry: Entry) {
+  const owner = workspaceId.value
+  try {
+    await ElMessageBox.confirm(`永久删除「${entry.name}」？删除后无法从回收区还原。`,
+      '永久删除', { confirmButtonText: '永久删除', cancelButtonText: '取消', type: 'warning' })
+  } catch { return }
+  if (!trashOpen.value || workspaceId.value !== owner) return
+  await run(async () => {
+    try {
+      await operate('entries.action', { action: 'purge', entryId: entry.id, path: '', operationId: crypto.randomUUID() })
+      notify('success', '已永久删除。')
+    } finally {
+      trash.value = await operate<Entry[]>('entries.trash')
+    }
+  })
 }
 
 function otherSide(side: Side): Side { return side === 'left' ? 'right' : 'left' }
@@ -859,7 +884,7 @@ onUnmounted(() => {
           <section class="entry-panel" aria-label="条目详情" @pointerdown="focused = detailSide" @focusin="focused = detailSide">
             <div class="entry-panel-heading">
               <el-text tag="strong">条目详情</el-text>
-              <el-button text :icon="Close" aria-label="关闭底部面板" title="关闭底部面板" @click="detailsOpen = false" />
+              <el-button text :icon="Close" aria-label="关闭底部面板" title="关闭底部面板" @click="detailsOpen = false; externalOpen = null" />
             </div>
             <el-scrollbar class="entry-panel-scroll">
               <div class="details">
@@ -912,7 +937,8 @@ onUnmounted(() => {
         <ExternalLinkPanel v-if="active && detail.contentState !== 'notDownloaded'"
                            :key="active.id + detail.id + detail.kind + detail.revision" :workspace-id="active.id"
                            :entry-id="detail.id" :entry-path="detail.path" :kind="detail.kind"
-                           :target-kind="detail.targetKind" :directory="panes[detailSide].directory" @changed="run(reloadAll)" />
+                           :target-kind="detail.targetKind" :directory="panes[detailSide].directory"
+                           :open-request="externalOpen?.id === detail.id ? externalOpen.request : 0" @changed="run(reloadAll)" />
         <el-card v-if="preview" shadow="never" header="文本预览"><pre class="text-preview">{{ preview }}</pre></el-card>
               </div>
             </el-scrollbar>
@@ -997,8 +1023,11 @@ onUnmounted(() => {
     <el-dialog v-model="trashOpen" title="回收区" append-to-body width="min(92vw, 680px)">
       <el-table :data="trash" max-height="360" empty-text="回收区为空">
         <el-table-column prop="path" label="原路径" show-overflow-tooltip />
-        <el-table-column label="操作" width="88">
-          <template #default="{ row }"><el-button link type="primary" :disabled="busy" @click="manage('restore', '', row as Entry)">还原</el-button></template>
+        <el-table-column label="操作" width="150">
+          <template #default="{ row }">
+            <el-button link type="primary" :disabled="busy" @click="manage('restore', '', row as Entry)">还原</el-button>
+            <el-button link type="danger" :disabled="busy" @click="purgeEntry(row as Entry)">永久删除</el-button>
+          </template>
         </el-table-column>
       </el-table>
     </el-dialog>
