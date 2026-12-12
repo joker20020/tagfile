@@ -4,9 +4,9 @@
 
 **设计依据**　[Tagfile 架构设计](../../architecture.md)。本计划将架构第 9 节的 A–D 拆成八个阶段，另列 Serpens 跨平台验证 P。编写时仓库只有架构文档，下文的源码、测试、命令入口和验收记录均是实施阶段要建立的交付物。
 
-**技术栈**　Serpens、Win32、WebView2；Vue 3、TypeScript、Vite；CPython 3.12 x64、SQLite、UTF-8 JSON；asyncio、TCP、双向 TLS、cryptography；AgentScope 2.0.x、Pydantic、Pillow、pypdfium2；uv、npm、pytest、NSIS。
+**技术栈**　Serpens、Win32、WebView2，Vue 3、TypeScript、Vite，CPython 3.12 x64、SQLite、UTF-8 JSON，Python 后台线程与有界作业、TCP、双向 TLS、cryptography，AgentScope 2.0.x、Pydantic、Pillow、pypdfium2，以及 uv、npm、pytest、NSIS。
 
-**执行方式**　任务前的复选框用于记录进度。使用 Codex 实施时，可按任务使用 superpowers:executing-plans 或 superpowers:subagent-driven-development。每个阶段先读本阶段的通过条件，再写能复现该条件的失败用例，完成最小实现，复跑并提交对应改动。
+**执行方式**　每个阶段先按通过条件建立可复现用例，再实现、复跑并提交。任务清单用于对照初始计划，实际交付状态和验收证据见文末的版本记录。
 
 ## 里程碑与依赖
 
@@ -198,7 +198,7 @@ B1 和 B2 复用 A2 的存储接口，可以交错实施。D1 可与 C1/C2 并�
 
 ## 验收记录与移交
 
-每阶段在实施时生成 `.artifacts/acceptance/<阶段代号>/` 记录。每条记录至少包含用例、前置条件、运行命令或人工步骤、预期、实际结果、构建提交号和证据文件。自动化运行记录退出码及失败用例，双机演练记录两端结果；模型密钥和真实用户文件内容不得进入报告。失败项修复后以同一输入复跑。阶段状态使用“未开始 / 实施中 / 待实测 / 通过 / 失败”，本计划交付时各阶段均为未开始。
+每阶段在实施时生成 `.artifacts/acceptance/<阶段代号>/` 记录。每条记录至少包含用例、前置条件、运行命令或人工步骤、预期、实际结果、构建提交号和证据文件。自动化运行记录退出码及失败用例，双机演练记录两端结果。模型密钥和真实用户文件内容不得进入报告。失败项修复后以同一输入复跑。阶段状态使用“未开始 / 实施中 / 待实测 / 通过 / 失败”。
 
 ### 0.2.0 实施记录
 
@@ -217,3 +217,28 @@ Windows 单机完整回归通过 66 项。三项 Ubuntu 用例需要真实 Wayla
 0.2.0 的两个 Windows 安装器已生成。本机隔离测试目录中，Brownfield 完成 0.1.0 到 0.2.0 升级，Isolation 完成 0.2.0 新装。两种模式均通过安装版私有运行时自检、失败重装保护及卸载清理。测试报告分别保存在 `.artifacts/i/brownfield-a042c157/report.json` 与 `.artifacts/i/isolation-ad3823d4/report.json`。
 
 第一次升级在较深的验收目录下返回 NSIS 解包错误。按包内文件名计算，最长的安装路径达到 262 个字符。缩短验收目录后，保留目录中的中文与空格并复验通过。实际验收使用同一台 Windows 主机。
+
+### 0.3.0 实施记录
+
+2026-12-12 使用 Serpens `1ce2f87` 和应用 `f6f27b1` 的代码构建。`uv sync --locked --offline`、`npm ci --offline`、Vue 类型检查、两种 IPC 模式构建和 Windows 宿主 `doctor` 均通过。设置 WebView2 Loader 与 `TAGSPACES_CLI_JS` 后运行 `uv run --locked --offline pytest -q -rs`，通过 84 项。跳过的 3 项均需要 Ubuntu 桌面会话。`node --test desktop/tests/geoMap.test.ts` 通过 4 项。
+
+| 阶段 | 本机验收证据 | 待实测 |
+| --- | --- | --- |
+| A1、A2 | 真实 WebView2 覆盖 Brownfield 和 Isolation。原生文件夹对话框取消、切换与重开、分页、目录监听和索引重建通过。 | 干净 Windows 设备断网后从开始菜单启动，并用原生对话框完成目录选择。 |
+| B1 | 无需联网即可在地图点击、拖动、缩放或用键盘选点，支持 Plus Code 和 MGRS。真实窗口确认选点后写入标签。字段迁移先展示可转换项、样例和失败原因，确认后才写入，失败值保留。测试覆盖预览失效、跨空间拒绝和中断重试。标签和组支持拖动排序。官方 TagSpaces CLI 4.9.3 对文件名标签、伴随文件标签和目录标签完成双向读写，保留文件内容和伴随文件描述。 | 使用 TagSpaces Desktop 验证普通标签库 UI 往返和对照 Pro 标签操作。 |
+| B2 | 真实窗口展开本机外部目录并预览子文件。回归覆盖分页、创建子链接、拒绝被替换的目标与 junction、迁入中断恢复、独立校验后可恢复地移动原件。接收端只收到外部链接信息，迁入后才收到文件内容。 | 在实体外置盘上演练拔盘与恢复。 |
+| C1、C2 | 多个独立设备身份以真实回环双向 TLS 验证选择性接收、分块续传、离线收敛、三成员确认前沿和保留期。撤权后旧代号越界更新被拒绝。受邀设备在新空目录重新引导，覆盖检查点中断重试、旧目录上传拒绝和已删除条目不复活。 | 两台 Windows 设备的局域网广播、断网重连、撤权与重新引导。协议 1.1 联合验收使用两端均已升级的设备。 |
+| D1 | AgentScope 文本及多模态请求经受控 HTTP 端点验证。覆盖输出结构、限流、取消、授权范围和逐项审阅。 | 使用已获授权的真实文本、多模态端点复跑。 |
+| D2 | 单机双身份验证迁入、离线备注、AI 来源和索引重建。另用真实 WebView2 验证地图、字段预览及外部目录操作。 | 两台安装版 Windows 设备同时执行传输、分析、导航与取消，完成联合演练和双机性能记录。 |
+| P | Ubuntu 代码与复跑入口已保留。本机无 Ubuntu 桌面会话。 | Ubuntu 24.04 的 deb 安装、Wayland、X11 和 Windows 对端同步。 |
+
+在单机合成目录中，初次扫描 1,000 个文件耗时 2.17 秒。新增一项后完整复扫耗时 3.25 秒，读取首屏 256 项耗时 0.87 秒，单项查询耗时 1.09 秒。同一 Python 进程的峰值工作集为 50.1 MiB。回环首次传输 4 MiB 耗时 363 毫秒，等长修改其中一块后传输 1 MiB，耗时 191 毫秒，最终内容字节一致。数据取自单次本机运行，详细值见 `.artifacts/measure-030.json`。复扫实现遍历目录，耗时包含全部目录项。
+
+使用 `scripts/accept-windows.ps1 -Install -UpgradeInstaller` 在 Windows 11 x64（内部版本 26300，WebView2 `158.0.4370.61`）运行两个安装器。两种模式均通过 0.2.0 新装、升至 0.3.0、升级前后私有运行时与 Bridge 自检、失败重装保护及卸载清理。安装目录包含中文和空格。安装器位于 `.artifacts/release/`。
+
+| IPC 模式 | 0.3.0 安装包 SHA-256 | 本机报告 |
+| --- | --- | --- |
+| Brownfield | `3b4ae8160d491505d9d45c96d4af49ad7b4c9e9ce49316f53010154f2a05310e` | `.artifacts/i3/brownfield-74831e28/report.json` |
+| Isolation | `7d6078b6de9cd7af514cddd1180114b84797cd41057a41beabee07d9ae234d06` | `.artifacts/i3/isolation-62451af1/report.json` |
+
+本机验收通过。Windows 首版联合验收仍待双机和真实模型环境，Ubuntu 可移植性仍待真实桌面会话。
