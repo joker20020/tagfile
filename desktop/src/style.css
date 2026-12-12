@@ -52,6 +52,7 @@ textarea { min-height: 5rem; }
 .entries li { display: flex; align-items: start; gap: 0.35rem; }
 .entries li input { margin-top: 0.7rem; }
 .analysis-preview { max-width: min(100%, 22rem); max-height: 15rem; object-fit: contain; }
+.external-item { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-block: 0.25rem; }
 button {
   font: inherit;
   padding: 0.45rem 0.8rem;

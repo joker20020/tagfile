@@ -5,6 +5,7 @@ import CatalogPanel, { type Field } from './CatalogPanel.vue'
 import JobPanel from './JobPanel.vue'
 import AiPanel from './AiPanel.vue'
 import DevicePanel from './DevicePanel.vue'
+import ExternalLinkPanel from './ExternalLinkPanel.vue'
 
 interface Space {
   id: string
@@ -22,6 +23,7 @@ interface Entry {
   tags: string[]
   fields: Record<string, unknown>
   kind: string
+  targetKind?: string | null
   contentState?: string
   workspaceId?: string
   workspaceName?: string
@@ -86,6 +88,8 @@ async function load() {
   }, { timeoutMs: 30_000 })
   if (version !== loadVersion) return
   entries.value = page.entries
+  const refreshed = page.entries.find(entry => entry.id === selected.value?.id)
+  if (refreshed) selected.value = refreshed
   total.value = page.total
   nextOffset.value = page.nextOffset
   if (page.directoryId !== undefined) activeDirectoryId.value = page.directoryId
@@ -242,13 +246,10 @@ function saveField() {
 }
 
 async function manage(action: string, path = destination.value, entry = selected.value) {
-  if (['create', 'copy', 'move', 'materialize'].includes(action) && !path.trim()) return
+  if (['create', 'copy', 'move'].includes(action) && !path.trim()) return
   await run(async () => {
     const args = { action, path, entryId: entry?.id ?? '', operationId: crypto.randomUUID() }
-    if (action === 'materialize') {
-      const { path, entryId, operationId } = args
-      await operate('links.materialize', { path, entryId, operationId })
-    } else await operate('entries.action', args)
+    await operate('entries.action', args)
     selected.value = null
     fileAction.value = ''
     destination.value = ''
@@ -358,7 +359,7 @@ onUnmounted(() => { void removeSubscription?.() })
         </div>
         <form v-if="fileAction" class="toolbar workspace-actions" @submit.prevent="manage(fileAction)">
           <label>空间内目标路径 <input v-model="destination" required></label>
-          <button :disabled="busy">{{ { create: '创建', move: '移动', copy: '复制', materialize: '迁入并保留原件' }[fileAction] }}</button>
+          <button :disabled="busy">{{ { create: '创建', move: '移动', copy: '复制' }[fileAction] }}</button>
           <button type="button" class="secondary" @click="fileAction = ''">取消</button>
         </form>
         <section v-if="showTrash" aria-label="回收区">
@@ -404,8 +405,11 @@ onUnmounted(() => { void removeSubscription?.() })
       <div v-if="selected.kind === 'link'" class="inline-controls">
         <button class="secondary" @click="addLink('file', true)">绑定文件</button>
         <button class="secondary" @click="addLink('directory', true)">绑定文件夹</button>
-        <button class="secondary" @click="planFileAction('materialize', selected.path.replace(/\.taglink$/i, ''))">迁入空间</button>
       </div>
+      <ExternalLinkPanel v-if="active && selected.contentState !== 'notDownloaded'"
+                         :key="active.id + selected.id + selected.kind + selected.revision" :workspace-id="active.id"
+                         :entry-id="selected.id" :entry-path="selected.path" :kind="selected.kind"
+                         :target-kind="selected.targetKind" :directory="directory" @changed="run(load)" />
       <h3>标签</h3>
       <button v-for="value in selected.tags" :key="value" :aria-label="'移除标签 ' + value" class="chip"
               :disabled="busy" draggable="true" @dragstart="$event.dataTransfer?.setData('application/x-tagfile-tag', value)"

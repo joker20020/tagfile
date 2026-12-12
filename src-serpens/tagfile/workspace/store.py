@@ -1,5 +1,4 @@
 from contextlib import closing
-import os
 from pathlib import Path, PurePosixPath
 import sqlite3
 from threading import RLock
@@ -8,6 +7,7 @@ from uuid import UUID, uuid4, uuid5
 from ..catalog.compat import Sidecar, filename_tags, tagged_name, transfer_sidecar
 from ..catalog.schema import Catalog
 from ..catalog.search import matches
+from ..platform.files import open_default, preview_text
 from .files import FileManager
 from .links import Links
 from .records import read_json, write_json
@@ -84,10 +84,13 @@ class WorkspaceStore:
                 item = candidates[0]
         directory = path.is_dir()
         kind = "entry"
+        target_kind = None
         if not directory and path.suffix.casefold() == ".taglink":
             try:
-                identity = str(UUID(self.links._descriptor(path)["entryId"]))
+                descriptor = self.links._descriptor(path)
+                identity = str(UUID(descriptor["entryId"]))
                 kind = "link"
+                target_kind = descriptor["targetKind"]
             except (KeyError, ValueError):
                 pass
         if not item and identity in metadata:
@@ -114,6 +117,7 @@ class WorkspaceStore:
             "fields": self.catalog.display_fields(item.get("fields", {})), "kind": kind, "filesystemId": filesystem_id,
             "sources": {key: value.copy() for key, value in item.get("sources", {}).items()},
             "externalTags": external_tags, "description": description if isinstance(description, str) else "",
+            "targetKind": target_kind,
         }
 
     def list_entries(self, directory: str, offset: int, limit: int, query: str = "", *, recursive=False,
@@ -178,11 +182,7 @@ class WorkspaceStore:
             return path
 
     def preview(self, entry_id: str) -> str | None:
-        path = self.entry_path(entry_id)
-        if not path.is_file() or path.suffix.casefold() not in {".txt", ".md", ".log", ".csv", ".json"}:
-            return None
-        with path.open("rb") as stream:
-            return stream.read(8192).decode("utf-8-sig", errors="replace")
+        return preview_text(self.entry_path(entry_id))
 
     def tag(self, entry_id: str, value: str, operation_id: str, expected: int, *, remove=False, source=None) -> dict:
         value = value.strip()
@@ -354,9 +354,4 @@ class WorkspaceStore:
             path = self.links.target(entry_id)
         elif path.is_dir():
             raise ValueError("请在文件列表中进入目录。")
-        if os.name == "nt":
-            os.startfile(path)
-        else:
-            import subprocess
-
-            subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        open_default(path)

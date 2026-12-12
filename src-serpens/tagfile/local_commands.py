@@ -116,6 +116,33 @@ def register_local(command, require_workspace, jobs, pick_external, device_dir):
             entryId, path, operationId, progress=progress,
         ))
 
+    @command("links.browse", "workspace:read", workspaceId=str, entryId=str, path=str, offset=int, limit=int)
+    def browse_link(*, scope, workspaceId, entryId, path, offset, limit, context):
+        return require_workspace(context, workspaceId).links.browse(entryId, path, offset=offset, limit=limit)
+
+    @command("links.previewChild", "workspace:read", workspaceId=str, entryId=str, path=str)
+    def preview_link(*, scope, workspaceId, entryId, path, context):
+        return {"text": require_workspace(context, workspaceId).links.preview(entryId, path)}
+
+    @command("links.openChild", "workspace:open", workspaceId=str, entryId=str, path=str)
+    def open_external_child(*, scope, workspaceId, entryId, path, context):
+        require_workspace(context, workspaceId).links.open_child(entryId, path)
+        return {"opened": True}
+
+    @command("links.addChild", "workspace:edit", workspaceId=str, entryId=str, path=str,
+             directory=str, operationId=str)
+    def link_child(*, scope, workspaceId, entryId, path, directory, operationId, context):
+        return require_workspace(context, workspaceId).links.add_child(entryId, path, directory, operationId)
+
+    @command("links.planMigration", "workspace:read", workspaceId=str, entryId=str, path=str)
+    def plan_migration(*, scope, workspaceId, entryId, path, context):
+        return require_workspace(context, workspaceId).links.plan_migration(entryId, path)
+
+    @command("links.original", "workspace:edit", workspaceId=str, entryId=str, action=str)
+    def link_original(*, scope, workspaceId, entryId, action, context):
+        links = require_workspace(context, workspaceId).links
+        return {"status": links.original, "move": links.move_original, "restore": links.restore_original}[action](entryId)
+
     @command("entries.bulk", "workspace:edit", workspaceId=str, items=list, changes=dict, operationId=str)
     def bulk(*, scope, workspaceId, items, changes, operationId, context):
         store = require_workspace(context, workspaceId)

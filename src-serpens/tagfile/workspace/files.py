@@ -7,20 +7,44 @@ from ..catalog.compat import transfer_sidecar
 from .records import read_json, write_json
 
 
-def inventory(root: Path) -> list[Path]:
+def inventory(root: Path, *, skipped=None) -> list[Path]:
     if root.is_symlink() or root.is_junction():
         raise ValueError("目录操作不能通过符号链接或目录联接")
     if not root.is_dir():
         return [root]
     files = []
-    for parent, folders, names in os.walk(root, followlinks=False):
+
+    def inaccessible(error):
+        if skipped is None:
+            raise error
+        skipped.append(Path(error.filename).relative_to(root).as_posix())
+
+    for parent, folders, names in os.walk(root, followlinks=False, onerror=inaccessible):
         directory = Path(parent)
-        for name in folders + names:
+        for name in folders[:] + names:
             path = directory / name
-            if path.is_symlink() or path.is_junction() or path.is_mount():
-                raise ValueError(f"目录含无法安全复制的链接或挂载点：{path.relative_to(root)}")
-            if name.casefold() == ".tagfile":
-                raise ValueError("目录包含独立的 Tagfile 工作空间")
+            relative = path.relative_to(root).as_posix()
+            blocked = (path.is_symlink() or path.is_junction() or path.is_mount()
+                       or name.casefold() in {".tagfile", ".ts"} or name.startswith(".tagfile-recovery-"))
+            if blocked:
+                if skipped is None:
+                    if name.casefold() == ".ts" and not (path.is_symlink() or path.is_junction() or path.is_mount()):
+                        files.append(path)
+                        continue
+                    raise ValueError(f"目录含内部数据、链接或挂载点：{relative}")
+                if name in folders:
+                    folders.remove(name)
+                skipped.append(relative)
+                continue
+            if skipped is not None and name in names:
+                try:
+                    if not path.is_file():
+                        raise ValueError("不是普通文件")
+                    with path.open("rb"):
+                        pass
+                except (OSError, ValueError):
+                    skipped.append(relative)
+                    continue
             files.append(path)
     return files
 
@@ -61,12 +85,14 @@ def publish_verified(staging, destination, identity):
         raise ValueError("无法定位待提交内容")
 
 
-def staged_copy(source: Path, target: Path, staging: Path, progress=lambda: None, verify=lambda _: None) -> None:
+def staged_copy(source: Path, target: Path, staging: Path, progress=lambda: None,
+                verify=lambda _: None, *, skipped=None) -> None:
     if target.exists():
         raise FileExistsError(target)
     staging.parent.mkdir(parents=True, exist_ok=True)
     if source.is_dir():
-        listed = inventory(source)
+        listed = inventory(source, skipped=skipped)
+        observed = {path: _identity(path) for path in listed}
         staging.mkdir()
         for item in listed:
             progress()
@@ -76,8 +102,12 @@ def staged_copy(source: Path, target: Path, staging: Path, progress=lambda: None
             else:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 _copy_file(item, destination, progress)
-        if set(inventory(source)) != set(listed):
+        check_skipped = [] if skipped is not None else None
+        if (set(inventory(source, skipped=check_skipped)) != set(listed)
+                or any(_identity(path) != identity for path, identity in observed.items())):
             raise IOError("源目录在复制期间变动")
+        if skipped is not None:
+            skipped[:] = sorted(set(skipped) | set(check_skipped))
     else:
         _copy_file(source, staging, progress)
     progress()
