@@ -230,6 +230,19 @@ function Test-PrivateRuntime([string]$Directory, [string]$Label) {
         -not $result.checks.vue_mounted -or -not $result.checks.bridge_ready) {
         throw 'Native verification did not confirm the private runtime, manifest, Vue and Bridge.'
     }
+    if ($result.checks.window_icon) {
+        $icon = Join-Path $Directory 'app\icons\tagfile.ico'
+        $entry = Get-ItemProperty -LiteralPath $registration
+        $shell = New-Object -ComObject WScript.Shell
+        $link = $shell.CreateShortcut($shortcut)
+        if (-not (Test-Path -LiteralPath $icon -PathType Leaf) -or
+            $entry.DisplayName -cne $result.checks.window_title -or
+            $entry.DisplayIcon -ne ('"{0}",0' -f $icon) -or
+            $link.IconLocation.Replace('"', '') -ne "$icon,0") {
+            throw 'The installed icon or application name does not match the native window branding.'
+        }
+        $report.checks["$Label-branding"] = 'passed'
+    }
     return [ordered]@{ version = $manifest.version; manifest_sha256 = $manifestHash; evidence = "$Label.json" }
 }
 

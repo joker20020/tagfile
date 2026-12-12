@@ -247,7 +247,7 @@ function presets() {
       <button class="secondary" @click="refresh">重载位置标签</button>
       <form @submit.prevent="addGroup"><input v-model="groupName" aria-label="新标签组" placeholder="新标签组" required><button>创建组</button></form>
       <label>导入标签库 <input type="file" accept=".json,application/json" @change="importLibrary"></label>
-      <button @click="exported = JSON.stringify({ appName: 'Tagfile', appVersion: '0.3.0', settingsVersion: 3, tagGroups: groups }, null, 2)">导出标签库 JSON</button>
+      <button @click="exported = JSON.stringify({ appName: 'Tagfile', appVersion: '0.3.1', settingsVersion: 3, tagGroups: groups }, null, 2)">导出标签库 JSON</button>
       <textarea v-if="exported" :value="exported" readonly aria-label="标签库 JSON"></textarea>
       <details><summary>标签存储格式</summary>
         <form @submit.prevent="save('settings', { mode: catalog.mode, prefix: catalog.prefix, delimiter: catalog.delimiter, directory: locationFormat ? directory : '' })">

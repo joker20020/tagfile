@@ -242,3 +242,7 @@ Windows 单机完整回归通过 66 项。三项 Ubuntu 用例需要真实 Wayla
 | Isolation | `7d6078b6de9cd7af514cddd1180114b84797cd41057a41beabee07d9ae234d06` | `.artifacts/i3/isolation-62451af1/report.json` |
 
 本机验收通过。Windows 首版联合验收仍待双机和真实模型环境，Ubuntu 可移植性仍待真实桌面会话。
+
+### 0.3.1 窗口标题与图标验收
+
+两种 Windows 模式均通过 0.3.0 到 0.3.1 的升级、失败重装保护与卸载验证。安装版原生窗口显示 `Tagfile`，报告核对了大、小窗口图标、开始菜单快捷方式图标和系统应用列表的名称及图标。两个安装器各嵌入 7 种尺寸的 Tagfile ICO 图像。报告位于 `.artifacts/k/brownfield-8e5558bd/report.json` 和 `.artifacts/k/isolation-42c7c72c/report.json`。Tagfile 本机回归通过 84 项 Python 测试和 4 项地图测试，Ubuntu 的实际窗口与桌面启动器图标仍待实机验证。

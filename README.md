@@ -2,7 +2,7 @@
 
 Tagfile 是一款面向 Windows 11 x64 的桌面文件管理器。打开任意文件夹作为工作空间，用标签和自定义字段整理文件，再按需同步到自己的其他设备。应用可以连接你选择的文本或多模态模型，生成标签和字段建议。
 
-**当前版本为 0.3.0。** Windows 单机回归和两种安装包的升级验收已通过。Windows 双机、真实模型端点和 Ubuntu 桌面仍待实测。具体结果见[分阶段验收记录](docs/superpowers/plans/2026-12-12-tagfile-implementation.md)。
+**当前版本为 0.3.1。** 该版本使用 Tagfile 自己的窗口标题和应用图标。Windows 双机、真实模型端点和 Ubuntu 桌面仍待实测。具体结果见[分阶段验收记录](docs/superpowers/plans/2026-12-12-tagfile-implementation.md)。
 
 ## 主要功能
 
@@ -17,11 +17,10 @@ Tagfile 是一款面向 Windows 11 x64 的桌面文件管理器。打开任意�
 
 需要 Windows 11 x64、标准 CPython 3.12 x64、[uv](https://docs.astral.sh/uv/)、Node.js 24（已验证版本）、WebView2 Evergreen Runtime，以及 WebView2 SDK 的 x64 `WebView2Loader.dll`。打包还需要 NSIS。
 
-在同一个父目录下克隆 [Serpens](https://github.com/joker20020/serpens) 和 Tagfile。Tagfile 0.3.0 使用 Serpens 提交 `1ce2f87` 验证。已克隆仓库时，可从 `npm ci` 开始。
+把 Serpens 和 Tagfile 放在同一个父目录下。Tagfile 0.3.1 需要支持 `app.title` 和 `[app.icon]` 的 Serpens 源码。已有开发环境在更新 Serpens 后执行 `uv sync --locked --reinstall-package serpens`，以重新安装本地依赖。已克隆两个仓库时，可从 `npm ci` 开始。[Serpens 仓库](https://github.com/joker20020/serpens)
 
 ```powershell
 git clone https://github.com/joker20020/serpens.git
-git -C serpens checkout 1ce2f879282890bec3bef724fd04a84a0888bfbe
 git clone https://github.com/joker20020/tagfile.git
 Set-Location tagfile
 npm.cmd --prefix desktop ci
@@ -53,7 +52,7 @@ uv run --locked python -m serpens build --mode brownfield --format installer --o
 uv run --locked python -m serpens build --mode isolation --format installer --output ../.artifacts/dist
 ```
 
-安装器输出到 `.artifacts/dist/`。0.3.0 的本机验收通过 84 项 Python 测试和 4 项地图测试。Brownfield 和 Isolation 均通过 0.2.0 升级到 0.3.0、安装版自检、失败重装保护和卸载验证。
+安装器输出到 `.artifacts/dist/`。0.3.1 的本机验收通过 84 项 Python 测试和 4 项地图测试。Brownfield 和 Isolation 均通过 0.3.0 到 0.3.1 升级、失败重装保护和卸载验证。安装版自检确认了原生窗口标题、窗口图标、开始菜单快捷方式图标和系统应用列表的显示名称与图标。
 
 ## 代码与文档
 

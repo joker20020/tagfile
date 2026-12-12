@@ -1,6 +1,7 @@
 def verify(host):
     """Check that the installed application loads Vue and the Serpens SDK."""
     from importlib.metadata import version
+    import sys
 
     from agentscope.model import OpenAIChatModel
     from PIL import Image
@@ -15,5 +16,15 @@ def verify(host):
     assert smart_tag("geo", value="31.2,121.5,PlusCode")
     assert smart_tag("geo", value="31.2,121.5,MGRS")
     assert all((OpenAIChatModel, Image, PdfDocument, Observer))
-    return {"vue_mounted": True, "bridge_ready": True, "agentscope": version("agentscope"),
-            "pdfium": version("pypdfium2"), "watchdog": version("watchdog")}
+    checks = {"vue_mounted": True, "bridge_ready": True, "agentscope": version("agentscope"),
+              "pdfium": version("pypdfium2"), "watchdog": version("watchdog")}
+    if sys.platform == "win32":
+        from ctypes import create_unicode_buffer
+        from serpens.host.win32 import get_window_text, send_message
+
+        caption = create_unicode_buffer(64)
+        get_window_text(main.hwnd, caption, len(caption))
+        assert caption.value == "Tagfile", "Unexpected native window title"
+        assert all(send_message(main.hwnd, 0x007F, size, 0) for size in (0, 1)), "Missing native window icon"
+        checks.update(window_title=caption.value, window_icon=True)
+    return checks

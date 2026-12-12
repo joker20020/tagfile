@@ -1,6 +1,11 @@
 [app]
 id = "tagfile"
-version = "0.3.0"
+version = "0.3.1"
+title = "Tagfile"
 entry = "tagfile.app:create_app"
 verify = "tagfile.verify:verify"
 windows = ["main"]
+
+[app.icon]
+windows = "icons/tagfile.ico"
+linux = "icons/tagfile.png"
