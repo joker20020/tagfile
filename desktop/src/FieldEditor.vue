@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { Check, Document, Plus, Search } from '@element-plus/icons-vue'
 import { bridge } from './bridge'
-import Icon from './Icon.vue'
 
 export interface Field { id?: string; name: string; type: string; options: string[]; archived?: boolean }
 
@@ -140,106 +140,97 @@ function showValue(value: unknown) {
 </script>
 
 <template>
-  <details class="field-editor">
-    <summary><Icon name="list" /><span>自定义字段定义</span><Icon name="chevron-down" class="field-chevron" /></summary>
-    <div class="field-editor-body">
-      <div class="field-choices" role="group" aria-label="字段定义列表">
-        <button v-for="field in fields" :key="field.id" type="button" class="secondary" :disabled="busy"
-                :aria-pressed="original !== null && draft.id === field.id" @click="selectField(field)">
-          {{ field.name }}{{ field.archived ? '（已归档）' : '' }}
-        </button>
-        <button type="button" class="secondary" :aria-pressed="original === null" :disabled="busy" @click="selectField()">
-          <Icon name="plus" />新建字段
-        </button>
-      </div>
-      <form class="field-form" @submit.prevent="submit">
-        <fieldset class="field-inputs" :disabled="busy">
-          <div class="field-form-grid">
-            <label>字段名称<input v-model="draft.name" aria-label="字段名" placeholder="例如：项目状态" maxlength="128" required></label>
-            <label>字段类型<select v-model="draft.type" aria-label="字段类型">
-              <option v-for="(label, kind) in typeLabels" :key="kind" :value="kind">{{ label }}</option>
-            </select></label>
-          </div>
-          <label v-if="usesOptions">字段选项<textarea v-model="options" rows="3" placeholder="每行填写一个选项"></textarea></label>
-          <label class="field-check"><input v-model="draft.archived" type="checkbox">归档</label>
-          <div class="field-actions">
-            <button type="submit"><Icon :name="requiresReview ? 'search' : 'check'" />{{ requiresReview ? '预览字段变更' : '保存字段' }}</button>
-            <button v-if="original && !requiresReview" type="button" class="secondary" @click="showPreview">预览现有值</button>
-          </div>
-        </fieldset>
-      </form>
+  <el-collapse class="field-editor">
+    <el-collapse-item name="fields">
+      <template #title><span class="field-heading"><el-icon><Document /></el-icon>自定义字段定义</span></template>
+      <div class="field-editor-body">
+        <el-space wrap role="group" aria-label="字段定义列表">
+          <el-button v-for="field in fields" :key="field.id ?? field.name" :disabled="busy"
+                     :type="original?.name === field.name ? 'primary' : 'default'" :plain="original?.name === field.name"
+                     :aria-pressed="original?.name === field.name" @click="selectField(field)">
+            {{ field.name }}{{ field.archived ? '（已归档）' : '' }}
+          </el-button>
+          <el-button :icon="Plus" :disabled="busy" :type="original === null ? 'primary' : 'default'"
+                     :plain="original === null" :aria-pressed="original === null" @click="selectField()">新建字段</el-button>
+        </el-space>
+        <el-card shadow="never">
+          <el-form label-position="top" class="field-form" :disabled="busy" @submit.prevent="submit">
+            <div class="field-form-grid">
+              <el-form-item label="字段名称">
+                <el-input v-model="draft.name" aria-label="字段名" placeholder="例如：项目状态" maxlength="128" required />
+              </el-form-item>
+              <el-form-item label="字段类型">
+                <el-select v-model="draft.type" aria-label="字段类型">
+                  <el-option v-for="(label, kind) in typeLabels" :key="kind" :label="label" :value="kind" />
+                </el-select>
+              </el-form-item>
+            </div>
+            <el-form-item v-if="usesOptions" label="字段选项">
+              <el-input v-model="options" type="textarea" :rows="3" placeholder="每行填写一个选项" />
+            </el-form-item>
+            <el-form-item><el-checkbox v-model="draft.archived">归档</el-checkbox></el-form-item>
+            <el-space wrap>
+              <el-button type="primary" native-type="submit" :disabled="!definition.name" :icon="requiresReview ? Search : Check">
+                {{ requiresReview ? '预览字段变更' : '保存字段' }}
+              </el-button>
+              <el-button v-if="original && !requiresReview" @click="showPreview">预览现有值</el-button>
+            </el-space>
+          </el-form>
+        </el-card>
 
-      <p v-if="error" class="field-error" role="alert"><Icon name="alert" />{{ error }}</p>
-      <section v-if="preview" class="field-review" aria-label="字段变更预览">
-        <div class="review-title">
-          <span :class="['review-glyph', { 'is-complete': committed }]"><Icon :name="committed ? 'check' : 'search'" /></span>
-          <div role="status">
-            <strong>{{ committed ? '字段已保存' : '字段变更预览' }}</strong>
-            <p v-if="committed">已转换 {{ preview.converted }} 项，保留 {{ preview.failed }} 项原值。</p>
-            <p v-else>
-              <template v-if="preview.oldType !== preview.newType">由{{ typeLabels[preview.oldType] }}改为{{ typeLabels[preview.newType] }}，</template>
-              共 {{ preview.total }} 项
-            </p>
-          </div>
-        </div>
-        <dl v-if="!committed" class="review-counts">
-          <div><dt>可转换</dt><dd>{{ preview.converted }}</dd></div>
-          <div><dt>无需转换</dt><dd>{{ preview.unchanged }}</dd></div>
-          <div><dt>无法转换</dt><dd>{{ preview.failed }}</dd></div>
-        </dl>
-        <p v-if="preview.failed && !committed" class="review-notice"><Icon name="info" />确认后，无法转换的条目会保留原值。</p>
-        <ul v-if="reviewEntries.length" class="field-review-entries">
-          <li v-for="row in reviewEntries" :key="row.entryId">
-            <strong>{{ row.path }}</strong>
-            <div>原值 <code>{{ showValue(row.oldValue) }}</code></div>
-            <div v-if="row.status === 'converted'">转换为 <code>{{ showValue(row.newValue) }}</code></div>
-            <div v-else>{{ row.reason }}</div>
-          </li>
-        </ul>
-        <div v-if="!committed" class="field-actions">
-          <button v-if="requiresReview || preview.converted" type="button" :disabled="busy" @click="saveField(preview)">
-            <Icon name="check" />确认字段迁移
-          </button>
-          <button type="button" class="secondary" :disabled="busy" @click="clearPreview">关闭预览</button>
-        </div>
-      </section>
-    </div>
-  </details>
+        <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
+        <section v-if="preview" class="field-review" aria-label="字段变更预览">
+          <el-card shadow="never">
+            <div class="field-editor-body">
+              <el-alert :type="committed ? 'success' : 'info'" :closable="false" show-icon
+                        :title="committed ? '字段已保存' : '字段变更预览'">
+                <template #default>
+                  <span v-if="committed">已转换 {{ preview.converted }} 项，保留 {{ preview.failed }} 项原值。</span>
+                  <span v-else>
+                    <template v-if="preview.oldType !== preview.newType">由{{ typeLabels[preview.oldType] }}改为{{ typeLabels[preview.newType] }}，</template>
+                    共 {{ preview.total }} 项
+                  </span>
+                </template>
+              </el-alert>
+              <el-space v-if="!committed" wrap>
+                <el-tag type="success" effect="plain">可转换 {{ preview.converted }}</el-tag>
+                <el-tag type="info" effect="plain">无需转换 {{ preview.unchanged }}</el-tag>
+                <el-tag type="warning" effect="plain">无法转换 {{ preview.failed }}</el-tag>
+              </el-space>
+              <el-alert v-if="preview.failed && !committed" type="warning" show-icon :closable="false"
+                        title="确认后，无法转换的条目会保留原值。" />
+              <el-table v-if="reviewEntries.length" :data="reviewEntries" row-key="entryId" max-height="232" size="small">
+                <el-table-column prop="path" label="条目" min-width="90" />
+                <el-table-column label="变更" min-width="108">
+                  <template #default="{ row }">
+                    <div>原值 <code>{{ showValue(row.oldValue) }}</code></div>
+                    <div v-if="row.status === 'converted'">转换为 <code>{{ showValue(row.newValue) }}</code></div>
+                    <div v-else>{{ row.reason }}</div>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <el-space v-if="!committed" wrap>
+                <el-button v-if="requiresReview || preview.converted" type="primary" :icon="Check" :disabled="busy" @click="saveField(preview)">
+                  确认字段迁移
+                </el-button>
+                <el-button :disabled="busy" @click="clearPreview">关闭预览</el-button>
+              </el-space>
+            </div>
+          </el-card>
+        </section>
+      </div>
+    </el-collapse-item>
+  </el-collapse>
 </template>
 
 <style scoped>
-.field-editor { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 9px; }
-.field-editor summary { display: flex; gap: 8px; align-items: center; padding: 10px 12px; cursor: pointer; list-style: none; font-weight: 600; }
-.field-editor summary:hover { background: var(--tint); border-radius: inherit; }
-.field-editor summary::-webkit-details-marker { display: none; }
-.field-editor summary > svg:first-child { color: var(--accent); }
-.field-chevron { margin-inline-start: auto; color: var(--muted); }
-.field-editor[open] .field-chevron { transform: rotate(180deg); }
-.field-editor-body { display: grid; gap: 10px; padding: 11px 12px 12px; min-width: 0; border-top: 1px solid var(--line); }
-.field-choices, .field-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.field-choices > button { overflow-wrap: anywhere; max-width: 100%; }
-.field-choices > button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
-.field-form { display: block; margin: 0; padding: 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); }
-.field-inputs { display: grid; justify-items: stretch; gap: 9px; border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+.field-heading { display: flex; align-items: center; gap: 8px; }
+.field-heading .el-icon { color: var(--el-color-primary); }
+.field-editor-body { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.field-form { margin: 0; }
 .field-form-grid { display: grid; gap: 8px; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
-.field-inputs label { display: grid; gap: 4px; font-size: .79rem; color: var(--muted); min-width: 0; }
-.field-inputs :is(input:not([type="checkbox"]), textarea, select) { display: block; box-sizing: border-box; width: 100%; min-width: 0; }
-.field-inputs .field-check { display: flex; align-items: center; gap: 6px; }
-.field-review { display: grid; gap: 9px; padding: 11px; margin: 0; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
-.review-title { display: flex; align-items: center; gap: 9px; }
-.review-title p { margin: 2px 0 0; font-size: .78rem; color: var(--muted); }
-.review-glyph { display: grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: 7px; background: var(--tint); color: var(--muted); }
-.review-glyph.is-complete { background: var(--accent-soft); color: var(--accent-ink); }
-.review-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; }
-.review-counts div { padding: 7px; background: var(--canvas); border-radius: 7px; }
-.review-counts dt { color: var(--muted); font-size: .72rem; }
-.review-counts dd { margin: 1px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
-.review-notice, .field-error { display: flex; align-items: start; gap: 6px; margin: 0; font-size: .78rem; }
-.review-notice { border-radius: 6px; padding: 6px 7px; background: var(--tint); color: var(--muted); }
-.field-error { color: var(--danger); }
-.field-review-entries { list-style: none; max-height: 15rem; margin: 0; padding: 0; overflow: auto; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 7px; }
-.field-review-entries li { padding: 7px 8px; font-size: .8rem; }
-.field-review-entries li + li { border-top: 1px solid var(--line); }
-.field-review-entries code { color: var(--accent-ink); }
+.field-form :deep(.el-form-item) { margin-block-end: 9px; }
+.field-review { min-width: 0; overflow-wrap: anywhere; }
+.field-review code { color: var(--el-color-primary); white-space: pre-wrap; }
 @media (max-width: 360px) { .field-form-grid { grid-template-columns: 1fr; } }
 </style>

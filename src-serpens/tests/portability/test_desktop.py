@@ -45,24 +45,28 @@ def test_workspace_round_trip_in_webkit(native, request, tmp_path):
         host.wait(lambda: main.evaluate(f"Boolean({BUTTON} && !{BUTTON}.disabled)"), "Vue startup")
         show_folder(host, first, choose=True)
         assert main.evaluate('document.querySelector(".entries").textContent.includes("same.txt")')
-        main.evaluate('document.querySelector(".entries button").click(); null')
-        host.wait(lambda: main.evaluate('Boolean(document.querySelector(".details input"))'), "entry inspector")
+        main.evaluate('document.querySelector(".entry-button").click(); null')
+        main.evaluate('document.querySelector(\'[data-pane="left"] [aria-label="条目详情"]\').click(); null')
+        host.wait(lambda: main.evaluate('Boolean(document.querySelector(\'.details input[aria-label="新标签"]\'))'), "entry inspector")
         main.evaluate("""
-            const input = document.querySelector(".details input");
+            const input = document.querySelector('.details input[aria-label="新标签"]');
             input.value = "Ubuntu样本";
             input.dispatchEvent(new Event("input", { bubbles: true }));
             input.form.requestSubmit(); null
         """)
         host.wait(lambda: main.evaluate('document.querySelector(".entries").textContent.includes("Ubuntu样本")'),
                   "tag saved")
+        main.evaluate('document.querySelector(".el-drawer.btt .el-drawer__close-btn").click(); null')
         show_folder(host, second, choose=True)
         assert not main.evaluate('document.querySelector(".entries").textContent.includes("Ubuntu样本")')
         show_folder(host, None, choose=True)
         assert main.evaluate(f"{ACTIVE} === {json.dumps(str(second))}")
-        main.evaluate("""
-            [...document.querySelectorAll(".sidebar button[title]")]
-                .find(item => item.title === %s).click(); null
-        """ % json.dumps(str(first)))
+        main.evaluate('document.querySelector(".workspace-picker .el-select__wrapper").click(); null')
+        host.wait(lambda: main.evaluate('''Boolean([...document.querySelectorAll(".workspace-options .el-select-dropdown__item")]
+                    .find(item => item.getClientRects().length && item.textContent.trim() === %s))''' % json.dumps(first.name)),
+                  "workspace options")
+        main.evaluate('''[...document.querySelectorAll(".workspace-options .el-select-dropdown__item")]
+                    .find(item => item.textContent.trim() === %s).click(); null''' % json.dumps(first.name))
         show_folder(host, first)
 
     with open_host(create_app(device_dir=device, **options), profile, visible=real_picker) as host:

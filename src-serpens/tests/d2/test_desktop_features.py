@@ -40,30 +40,34 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
         def click(selector, label):
             script = fr"""(() => {{
               const item = [...document.querySelectorAll({json.dumps(selector)})]
-                .find(node => node.textContent.trim().replace(/\s+/g, ' ').startsWith({json.dumps(label)}));
+                .find(node => node.getClientRects().length && node.textContent.trim().replace(/\s+/g, ' ').startsWith({json.dumps(label)}));
               if (!item || item.disabled) return false;
               item.click(); return true;
             }})()"""
             host.wait(lambda: window.evaluate(script), f"click {label}")
 
-        click(".entries button", "archive.taglink")
+        def inspect():
+            window.evaluate('document.querySelector(\'[data-pane="left"] [aria-label="条目详情"]\').click(); null')
+
+        def choose_option(control, label):
+            window.evaluate(f'''document.querySelector('[role="combobox"][aria-label="{control}"]')
+                                .closest('.el-select').querySelector('.el-select__wrapper').click(); null''')
+            click('.el-select-dropdown__item', label)
+
+        click('[data-pane="left"] .entry-button', "archive.taglink")
+        inspect()
         click("button", "展开外部目录")
         click('[aria-label="外部目录内容"] button', "trip/")
         click('[aria-label="外部目录内容"] button', "外部记录.txt")
         host.wait(lambda: window.evaluate('document.querySelector("pre")?.textContent.includes("应用内探索")'),
                   "external file preview")
-        window.evaluate('document.querySelector(\'[aria-label="关闭条目详情"]\').click(); null')
-        click(".entries button", "photos.txt")
+        window.evaluate('document.querySelector(".el-drawer.btt .el-drawer__close-btn").click(); null')
+        click('[data-pane="left"] .entry-button', "photos.txt")
         click(".catalog-toggle", "标签库")
         click('[aria-label="标签库"] button', "管理")
-        click('[aria-label="标签库"] summary', "自定义字段定义")
+        click('[aria-label="标签库"] .el-collapse-item__header', "自定义字段定义")
         click('[aria-label="标签库"] button', "评分")
-        window.evaluate("""(() => {
-          const field = document.querySelector('[aria-label="字段类型"]');
-          field.value = 'number';
-          field.dispatchEvent(new Event('change', { bubbles: true }));
-          return true;
-        })()""")
+        choose_option('字段类型', '数字')
         click('[aria-label="标签库"] button', "预览字段变更")
         host.wait(lambda: window.evaluate(r'document.querySelector(".field-review")?.textContent.replace(/\s+/g, " ").includes("转换为 17")'),
                   "field conversion preview")
@@ -74,13 +78,8 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
                   "field conversion applied")
         [committed] = store.list_entries("", 0, 10, "photos.txt")["entries"]
         assert committed["fields"]["评分"] == 17
-        click('[aria-label="标签库"] summary', "智能标签")
-        window.evaluate("""(() => {
-          const picker = document.querySelector('[aria-label="智能标签类型"]');
-          picker.value = 'geo';
-          picker.dispatchEvent(new Event('change', { bubbles: true }));
-          return true;
-        })()""")
+        click('[aria-label="标签库"] .el-collapse-item__header', "智能标签")
+        choose_option('智能标签类型', '地理坐标')
         host.wait(lambda: window.evaluate('Boolean(document.querySelector(".geo-map svg"))'), "offline map")
         window.evaluate("""(() => {
           const map = document.querySelector('.geo-map');
@@ -122,36 +121,30 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path):
         def visible(selector):
             return main.evaluate(f"Boolean(document.querySelector({json.dumps(selector)})?.getClientRects().length)")
 
-        host.wait(lambda: visible('.entry-name'), "file browser mounted")
+        host.wait(lambda: visible('.entry-button'), "file browser mounted")
         assert resize(main.hwnd, None, 0, 0, 1260, 810, 0x0006)
         host.wait(lambda: main.evaluate('innerWidth > 1090'), "wide WebView viewport")
-        assert visible('.sidebar')
-        assert main.evaluate('''const side = document.querySelector('.sidebar-body'); side.scrollWidth <= side.clientWidth + 1''')
-        click('.entry-button')
-        host.wait(lambda: visible('.details'), "wide inspector")
-        assert main.evaluate('document.querySelector(".browser").getBoundingClientRect().right <= document.querySelector(".details").getBoundingClientRect().left')
-
-        for position, panel in ((3, '.sync-view'), (4, '.ai-view'), (5, '.job-panel')):
-            click(f'.primary-nav button:nth-child({position})')
+        assert visible('[data-pane="left"]') and visible('[data-pane="right"]')
+        for route, panel in (('devices', '.sync-view'), ('ai', '.ai-view'), ('jobs', '.job-panel')):
+            click(f'[data-view="{route}"]')
             host.wait(lambda: visible(panel), f"tool view {panel}")
-            assert not visible('.browser')
+            assert not visible('.file-view')
         main.evaluate("window.dispatchEvent(new KeyboardEvent('keydown', {key: 'f', ctrlKey: true})); null")
-        host.wait(lambda: main.evaluate('document.activeElement?.id === "file-search"'), "search keyboard shortcut")
-        assert visible('.details')
+        host.wait(lambda: main.evaluate('document.activeElement?.id === "file-search-left"'), "search keyboard shortcut")
+        assert visible('.file-view')
 
         assert resize(main.hwnd, None, 0, 0, 400, 700, 0x0006)
         host.wait(lambda: main.evaluate('innerWidth < 510'), "narrow WebView viewport")
-        assert visible('.mobile-menu') and not visible('.sidebar') and visible('.drawer-shade')
-        click('.mobile-menu')
-        host.wait(lambda: visible('.sidebar.is-open'), "navigation drawer")
-        assert main.evaluate('document.querySelector(".stage").inert')
-        click('.sidebar-footer button')
-        host.wait(lambda: main.evaluate('document.documentElement.dataset.theme === "dark"'), "dark appearance")
-        click('.sidebar-close')
-        host.wait(lambda: not visible('.sidebar'), "navigation drawer closed")
-        assert main.evaluate('document.activeElement?.classList.contains("mobile-menu")')
-        click('.drawer-heading [aria-label="关闭条目详情"]')
-        click('[aria-label="网格视图"]')
-        host.wait(lambda: visible('.entries.grid'), "narrow file grid")
-        assert main.evaluate('''Array.from(document.querySelectorAll('.topbar, .browser, .file-surface'))
-                                .every(element => element.scrollWidth <= element.clientWidth + 1)''')
+        click('[aria-label="切换为深色外观"]')
+        host.wait(lambda: main.evaluate('document.documentElement.classList.contains("dark")'), "dark appearance")
+        click('.dual-toggle')
+        host.wait(lambda: not visible('[data-pane="right"]'), "narrow single pane")
+        click('.el-segmented__item:has([aria-label="网格"])')
+        host.wait(lambda: visible('.pane-grid'), "narrow file grid")
+        dimensions = '''Array.from(document.querySelectorAll('.app-header, .file-view, .file-pane'))
+                         .map(element => [element.className, element.scrollWidth, element.clientWidth])'''
+        try:
+            host.wait(lambda: all(scroll <= width + 1 for _, scroll, width in main.evaluate(dimensions)),
+                      "narrow file layout settles without horizontal overflow")
+        except TimeoutError:
+            pytest.fail(f"Horizontal overflow after resize: {main.evaluate(dimensions)}")

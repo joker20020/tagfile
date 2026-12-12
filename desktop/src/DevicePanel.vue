@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { Connection, Download, FolderOpened, Link, Lock, Monitor, Plus, Refresh, Search, Setting, Warning } from '@element-plus/icons-vue'
 import { bridge } from './bridge'
-import Icon from './Icon.vue'
 
 interface Peer { deviceId: string; host: string; port: number }
 interface Device { deviceId: string; certificate: string; peers: Peer[] }
@@ -34,6 +34,9 @@ const status = ref<SyncState | null>(null)
 const error = ref('')
 const notice = ref('')
 const busy = ref(false)
+const pairingSections = ref<string[]>([])
+const localSections = ref<string[]>([])
+const workspaceSections = ref<string[]>(['conflicts'])
 const pendingFiles = computed(() => status.value?.entries.filter(row => row.contentState === 'notDownloaded') ?? [])
 const localCopies = computed(() => status.value?.entries.filter(row => row.contentState === 'available').slice(0, 100) ?? [])
 
@@ -97,251 +100,212 @@ watch(() => props.workspaceId, () => run(refresh), { immediate: true })
 <template>
   <section class="sync-view" aria-label="设备同步" :aria-busy="busy">
     <div class="sync-heading">
-      <span class="sync-glyph sync-glyph--hero"><Icon name="device" /></span>
+      <el-icon :size="24" color="var(--el-color-primary)" aria-hidden="true"><Connection /></el-icon>
       <div>
         <h2>设备同步</h2>
-        <p>管理设备连接、空间共享与本地副本</p>
+        <el-text type="info">管理设备连接、空间共享与本地副本</el-text>
       </div>
-      <button class="secondary sync-refresh" type="button" :disabled="busy" @click="run(refresh)">
-        <Icon name="refresh" /> 刷新
-      </button>
+      <el-button :icon="Refresh" :disabled="busy" @click="run(refresh)">刷新</el-button>
     </div>
-    <p v-if="error" class="sync-message sync-message--error" role="alert"><Icon name="alert" />{{ error }}</p>
-    <p v-if="notice" class="sync-message" role="status"><Icon name="check" />{{ notice }}</p>
+    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
+    <el-alert v-if="notice" :title="notice" type="success" :closable="false" show-icon role="status" />
 
     <div class="sync-overview">
-      <section class="sync-card" aria-labelledby="paired-devices">
-        <div class="sync-card-heading">
-          <span class="sync-glyph"><Icon name="link" /></span>
-          <h3 id="paired-devices">配对设备</h3>
-          <span v-if="device" class="sync-badge">{{ device.peers.length }} 台</span>
-        </div>
-        <template v-if="device?.peers.length">
-          <label class="sync-field">
-            设备
-            <select v-model="peer" :disabled="busy">
-              <option v-for="item in device.peers" :key="item.deviceId" :value="item.deviceId">
-                {{ item.host }}:{{ item.port }} · {{ item.deviceId.slice(0, 12) }}
-              </option>
-            </select>
-          </label>
-          <div class="sync-actions">
-            <button type="button" :disabled="busy || !peer"
-                    @click="run(async () => { remoteSpaces = await send<string[]>('spaces', { deviceId: peer }); remoteChecked = true })">
-              <Icon name="folder" /> 查看可加入的空间
-            </button>
-            <button type="button" class="secondary" :disabled="busy || !peer"
-                    @click="run(async () => { await send('unpair', { deviceId: peer }); await refresh() })">解除配对</button>
+      <el-card shadow="never" aria-labelledby="paired-devices">
+        <template #header>
+          <div class="sync-card-heading">
+            <el-icon aria-hidden="true"><Link /></el-icon>
+            <h3 id="paired-devices">配对设备</h3>
+            <el-tag v-if="device" type="info" effect="plain">{{ device.peers.length }} 台</el-tag>
           </div>
+        </template>
+        <template v-if="device?.peers.length">
+          <el-form label-position="top">
+            <el-form-item label="设备">
+              <el-select v-model="peer" :disabled="busy">
+                <el-option v-for="item in device.peers" :key="item.deviceId" :value="item.deviceId"
+                           :label="item.host + ':' + item.port + ' · ' + item.deviceId.slice(0, 12)" />
+              </el-select>
+            </el-form-item>
+          </el-form>
+          <el-space wrap>
+            <el-button type="primary" :icon="FolderOpened" :disabled="busy || !peer"
+                       @click="run(async () => { remoteSpaces = await send<string[]>('spaces', { deviceId: peer }); remoteChecked = true })">
+              查看可加入的空间
+            </el-button>
+            <el-button :disabled="busy || !peer" @click="run(async () => { await send('unpair', { deviceId: peer }); await refresh() })">解除配对</el-button>
+          </el-space>
           <div v-if="remoteChecked" class="sync-results">
-            <p v-if="!remoteSpaces.length" class="sync-muted">该设备没有可加入的空间。</p>
+            <el-text v-if="!remoteSpaces.length" type="info">该设备没有可加入的空间。</el-text>
             <template v-else>
-              <p class="sync-muted">曾被撤权的空间需选择新的空目录，旧目录中的文件会保留。</p>
+              <el-alert title="曾被撤权的空间需选择新的空目录，旧目录中的文件会保留。" type="info" :closable="false" show-icon />
               <ul class="sync-list">
                 <li v-for="space in remoteSpaces" :key="space">
                   <code>{{ space }}</code>
-                  <button class="secondary" type="button" :disabled="busy" @click="join(space)">选择本地文件夹加入</button>
+                  <el-button :disabled="busy" @click="join(space)">选择本地文件夹加入</el-button>
                 </li>
               </ul>
             </template>
           </div>
         </template>
-        <p v-else class="sync-empty">{{ device ? '尚未配对设备。配对后即可共享空间。' : busy ? '正在读取设备信息…' : '设备信息不可用。' }}</p>
+        <el-empty v-else :image-size="38" :description="device ? '尚未配对设备' : busy ? '正在读取设备信息…' : '设备信息不可用'" />
 
-        <details class="sync-disclosure">
-          <summary><Icon name="plus" /> 手动配对 <Icon name="chevron-down" class="summary-chevron" /></summary>
-          <div class="sync-disclosure-body">
-            <button class="secondary" type="button" :disabled="busy"
-                    @click="run(async () => { discovered = await send<Peer[]>('discover'); if (!discovered.length) notice = '未找到可发现的局域网设备。' })">
-              <Icon name="search" /> 查找局域网设备
-            </button>
-            <ul v-if="discovered.length" class="sync-list discovered-list">
-              <li v-for="item in discovered" :key="item.deviceId">
-                <code :title="item.deviceId">{{ item.deviceId }}</code>
-                <button class="secondary" type="button" @click="host = item.host; port = item.port">{{ item.host }}:{{ item.port }}</button>
-              </li>
-            </ul>
-            <form class="sync-form" @submit.prevent="pair">
-              <label class="sync-field">对端地址 <input v-model="host" required></label>
-              <label class="sync-field">端口 <input v-model.number="port" type="number" min="1" max="65535" required></label>
-              <label class="sync-field sync-span">核对后的指纹 <input v-model="fingerprint" required spellcheck="false"></label>
-              <label class="sync-field sync-span">对端 PEM 证书 <textarea v-model="certificate" rows="3" required spellcheck="false"></textarea></label>
-              <div class="sync-actions sync-span"><button :disabled="busy">信任并配对</button></div>
-            </form>
-          </div>
-        </details>
-      </section>
+        <el-collapse v-model="pairingSections" class="sync-disclosures">
+          <el-collapse-item name="pair" title="手动配对">
+            <template #title><span class="collapse-title"><el-icon aria-hidden="true"><Plus /></el-icon>手动配对</span></template>
+            <div class="sync-stack">
+              <div>
+                <el-button :icon="Search" :disabled="busy"
+                           @click="run(async () => { discovered = await send<Peer[]>('discover'); if (!discovered.length) notice = '未找到可发现的局域网设备。' })">
+                  查找局域网设备
+                </el-button>
+              </div>
+              <ul v-if="discovered.length" class="sync-list">
+                <li v-for="item in discovered" :key="item.deviceId">
+                  <code :title="item.deviceId">{{ item.deviceId }}</code>
+                  <el-button @click="host = item.host; port = item.port">{{ item.host }}:{{ item.port }}</el-button>
+                </li>
+              </ul>
+              <el-form class="sync-form" label-position="top" @submit.prevent="pair">
+                <el-form-item label="对端地址"><el-input v-model="host" required /></el-form-item>
+                <el-form-item label="端口"><el-input v-model.number="port" type="number" min="1" max="65535" required /></el-form-item>
+                <el-form-item label="核对后的指纹" class="sync-span"><el-input v-model="fingerprint" required spellcheck="false" /></el-form-item>
+                <el-form-item label="对端 PEM 证书" class="sync-span"><el-input v-model="certificate" type="textarea" :rows="3" required spellcheck="false" /></el-form-item>
+                <div class="sync-span"><el-button type="primary" native-type="submit" :disabled="busy">信任并配对</el-button></div>
+              </el-form>
+            </div>
+          </el-collapse-item>
+        </el-collapse>
+      </el-card>
 
-      <section class="sync-card" aria-labelledby="local-device">
-        <div class="sync-card-heading">
-          <span class="sync-glyph"><Icon name="device" /></span>
-          <h3 id="local-device">本机连接</h3>
-          <span v-if="standalone" class="sync-badge sync-badge--ready">正在监听</span>
-        </div>
-        <div v-if="standalone" class="sync-address" role="status"><span>监听地址</span><code>{{ standalone }}</code></div>
-        <form class="sync-form" @submit.prevent="listen">
-          <label class="sync-field">监听地址 <input v-model="listenHost" required></label>
-          <label class="sync-field">端口 <input v-model.number="listenPort" type="number" min="0" max="65535" required></label>
-          <label class="sync-check sync-span"><input v-model="advertise" type="checkbox">允许同一局域网发现</label>
-          <div class="sync-actions sync-span">
-            <button :disabled="busy">启动监听</button>
-            <button v-if="standalone" type="button" class="secondary" :disabled="busy"
-                    @click="run(async () => { await send('stop'); standalone = '' })">停止</button>
+      <el-card shadow="never" aria-labelledby="local-device">
+        <template #header>
+          <div class="sync-card-heading">
+            <el-icon aria-hidden="true"><Monitor /></el-icon>
+            <h3 id="local-device">本机连接</h3>
+            <el-tag v-if="standalone" type="success" effect="light">正在监听</el-tag>
           </div>
-        </form>
-        <details v-if="device" class="sync-disclosure">
-          <summary><Icon name="shield" /> 本机证书与设备指纹 <Icon name="chevron-down" class="summary-chevron" /></summary>
-          <div class="sync-disclosure-body">
-            <label class="sync-field">设备指纹 <input :value="device.deviceId" readonly></label>
-            <label class="sync-field">证书 <textarea :value="device.certificate" rows="4" readonly></textarea></label>
-          </div>
-        </details>
-      </section>
+        </template>
+        <el-alert v-if="standalone" :title="'监听地址 ' + standalone" class="sync-address" type="success" :closable="false" show-icon role="status" />
+        <el-form class="sync-form" label-position="top" @submit.prevent="listen">
+          <el-form-item label="监听地址"><el-input v-model="listenHost" required /></el-form-item>
+          <el-form-item label="端口"><el-input v-model.number="listenPort" type="number" min="0" max="65535" required /></el-form-item>
+          <el-checkbox v-model="advertise" class="sync-span">允许同一局域网发现</el-checkbox>
+          <el-space class="sync-span" wrap>
+            <el-button type="primary" native-type="submit" :disabled="busy">启动监听</el-button>
+            <el-button v-if="standalone" :disabled="busy" @click="run(async () => { await send('stop'); standalone = '' })">停止</el-button>
+          </el-space>
+        </el-form>
+        <el-collapse v-if="device" v-model="localSections" class="sync-disclosures">
+          <el-collapse-item name="identity" title="本机证书与设备指纹">
+            <template #title><span class="collapse-title"><el-icon aria-hidden="true"><Lock /></el-icon>本机证书与设备指纹</span></template>
+            <el-form label-position="top">
+              <el-form-item label="设备指纹"><el-input :model-value="device.deviceId" readonly /></el-form-item>
+              <el-form-item label="证书"><el-input :model-value="device.certificate" type="textarea" :rows="4" readonly /></el-form-item>
+            </el-form>
+          </el-collapse-item>
+        </el-collapse>
+      </el-card>
     </div>
 
-    <section v-if="workspaceId" class="sync-card" aria-labelledby="workspace-sync">
-      <div class="sync-card-heading">
-        <span class="sync-glyph"><Icon name="cloud" /></span>
-        <div>
-          <h3 id="workspace-sync">当前空间</h3>
-          <p class="sync-muted sync-path" :title="directory">{{ directory || '工作空间根目录' }}</p>
+    <el-card v-if="workspaceId" shadow="never" aria-labelledby="workspace-sync">
+      <template #header>
+        <div class="sync-card-heading">
+          <el-icon aria-hidden="true"><FolderOpened /></el-icon>
+          <div>
+            <h3 id="workspace-sync">当前空间</h3>
+            <el-text type="info" class="sync-path" :title="directory">{{ directory || '工作空间根目录' }}</el-text>
+          </div>
         </div>
-      </div>
-      <dl v-if="status" class="sync-metrics">
-        <div><dt>索引</dt><dd>{{ status.metadataReady ? '已接收索引' : '索引待同步' }}</dd></div>
-        <div><dt>离线内容</dt><dd>{{ status.contentReady ? '所选内容齐备' : '内容待下载' }}</dd></div>
-        <div><dt>待处理</dt><dd>{{ status.pending }} 项</dd></div>
-      </dl>
-      <div v-if="device?.peers.length" class="sync-actions sync-workspace-actions">
-        <button type="button" :disabled="busy || !peer" @click="workspace('sync')"><Icon name="refresh" /> 立即同步</button>
-        <button type="button" class="secondary" :disabled="busy || !peer" @click="workspace('share')">共享当前空间</button>
-        <button type="button" class="secondary sync-danger" :disabled="busy || !peer" @click="workspace('revoke')">撤销此空间授权</button>
-      </div>
-      <template v-if="status">
-        <details class="sync-disclosure">
-          <summary><Icon name="settings" /> 当前目录接收策略 <Icon name="chevron-down" class="summary-chevron" /></summary>
-          <div class="sync-actions sync-disclosure-body">
-            <button type="button" class="secondary" @click="workspace('policy', { directory, download: false })"
-                    :disabled="busy">当前目录仅接收元数据</button>
-            <button type="button" class="secondary" @click="workspace('policy', { directory, download: true })"
-                    :disabled="busy">当前目录下载内容</button>
-          </div>
-        </details>
-        <small v-if="status.tombstones && (status.tombstones.pending || status.tombstones.collected)" class="sync-cleanup">
-          删除记录 · 等待清理 {{ status.tombstones.pending }} · 已清理 {{ status.tombstones.collected }}
-        </small>
-        <details v-if="pendingFiles.length" class="sync-disclosure">
-          <summary><Icon name="download" /> 待下载内容 <span class="sync-badge">{{ pendingFiles.length }} 项</span>
-            <Icon name="chevron-down" class="summary-chevron" />
-          </summary>
-          <ul class="sync-list sync-disclosure-body">
-            <li v-for="item in pendingFiles.slice(0, 100)" :key="item.id">
-              <span class="sync-path">{{ item.path }}</span>
-              <button type="button" class="secondary" :disabled="busy || !peer" @click="workspace('sync', { entryId: item.id })">下载</button>
-            </li>
-          </ul>
-        </details>
-        <details v-if="peer && localCopies.length" class="sync-disclosure">
-          <summary><Icon name="device" /> 释放本机副本 <Icon name="chevron-down" class="summary-chevron" /></summary>
-          <ul class="sync-list sync-disclosure-body">
-            <li v-for="item in localCopies" :key="item.id">
-              <span class="sync-path">{{ item.path }}</span>
-              <button type="button" class="secondary" :disabled="busy"
-                      @click="workspace('evict', { entryId: item.id })">确认对端保留后释放</button>
-            </li>
-          </ul>
-        </details>
-        <details v-if="status.conflicts.length" class="sync-disclosure sync-conflicts" open>
-          <summary><Icon name="alert" /> 冲突（{{ status.conflicts.length }}） <Icon name="chevron-down" class="summary-chevron" /></summary>
-          <div class="sync-disclosure-body">
-            <article v-for="conflict in status.conflicts" :key="conflict.id" class="conflict-item">
-              <h4>{{ conflict.path || conflict.property }}</h4>
-              <div class="conflict-choices">
-                <div v-for="candidate in conflict.candidates" :key="candidate.id" class="conflict-version">
-                  <pre>{{ candidate.value }}</pre>
-                  <button class="secondary" type="button" :disabled="busy"
-                          @click="workspace('resolve', { conflictId: conflict.id, candidate: candidate.id })">采用此版本</button>
-                </div>
-              </div>
-            </article>
-          </div>
-        </details>
       </template>
-    </section>
-    <p v-else class="sync-empty sync-no-space"><Icon name="folder" /> 选择工作空间后可管理该空间的同步。</p>
+      <div class="sync-stack">
+        <el-descriptions v-if="status" :column="3" direction="vertical" border>
+          <el-descriptions-item label="索引">{{ status.metadataReady ? '已接收索引' : '索引待同步' }}</el-descriptions-item>
+          <el-descriptions-item label="离线内容">{{ status.contentReady ? '所选内容齐备' : '内容待下载' }}</el-descriptions-item>
+          <el-descriptions-item label="待处理">{{ status.pending }} 项</el-descriptions-item>
+        </el-descriptions>
+        <el-space v-if="device?.peers.length" wrap>
+          <el-button type="primary" :icon="Refresh" :disabled="busy || !peer" @click="workspace('sync')">立即同步</el-button>
+          <el-button :disabled="busy || !peer" @click="workspace('share')">共享当前空间</el-button>
+          <el-button type="danger" plain :disabled="busy || !peer" @click="workspace('revoke')">撤销此空间授权</el-button>
+        </el-space>
+        <template v-if="status">
+          <el-text v-if="status.tombstones && (status.tombstones.pending || status.tombstones.collected)"
+                   type="info">删除记录 · 等待清理 {{ status.tombstones.pending }} · 已清理 {{ status.tombstones.collected }}</el-text>
+          <el-collapse v-model="workspaceSections">
+            <el-collapse-item name="policy" title="当前目录接收策略">
+              <template #title><span class="collapse-title"><el-icon aria-hidden="true"><Setting /></el-icon>当前目录接收策略</span></template>
+              <el-space wrap>
+                <el-button :disabled="busy" @click="workspace('policy', { directory, download: false })">当前目录仅接收元数据</el-button>
+                <el-button :disabled="busy" @click="workspace('policy', { directory, download: true })">当前目录下载内容</el-button>
+              </el-space>
+            </el-collapse-item>
+            <el-collapse-item v-if="pendingFiles.length" name="downloads" title="待下载内容">
+              <template #title>
+                <span class="collapse-title"><el-icon aria-hidden="true"><Download /></el-icon>待下载内容
+                  <el-tag type="info" effect="plain">{{ pendingFiles.length }} 项</el-tag>
+                </span>
+              </template>
+              <ul class="sync-list">
+                <li v-for="item in pendingFiles.slice(0, 100)" :key="item.id">
+                  <span class="sync-path">{{ item.path }}</span>
+                  <el-button :disabled="busy || !peer" @click="workspace('sync', { entryId: item.id })">下载</el-button>
+                </li>
+              </ul>
+            </el-collapse-item>
+            <el-collapse-item v-if="peer && localCopies.length" name="copies" title="释放本机副本">
+              <template #title><span class="collapse-title"><el-icon aria-hidden="true"><Monitor /></el-icon>释放本机副本</span></template>
+              <ul class="sync-list">
+                <li v-for="item in localCopies" :key="item.id">
+                  <span class="sync-path">{{ item.path }}</span>
+                  <el-button :disabled="busy" @click="workspace('evict', { entryId: item.id })">确认对端保留后释放</el-button>
+                </li>
+              </ul>
+            </el-collapse-item>
+            <el-collapse-item v-if="status.conflicts.length" name="conflicts" :title="'冲突（' + status.conflicts.length + '）'">
+              <template #title>
+                <span class="collapse-title"><el-icon color="var(--el-color-danger)" aria-hidden="true"><Warning /></el-icon>冲突（{{ status.conflicts.length }}）</span>
+              </template>
+              <div class="sync-stack">
+                <article v-for="conflict in status.conflicts" :key="conflict.id">
+                  <h4>{{ conflict.path || conflict.property }}</h4>
+                  <div class="conflict-choices">
+                    <el-card v-for="candidate in conflict.candidates" :key="candidate.id" shadow="never">
+                      <pre>{{ candidate.value }}</pre>
+                      <el-button :disabled="busy" @click="workspace('resolve', { conflictId: conflict.id, candidate: candidate.id })">采用此版本</el-button>
+                    </el-card>
+                  </div>
+                </article>
+              </div>
+            </el-collapse-item>
+          </el-collapse>
+        </template>
+      </div>
+    </el-card>
+    <el-alert v-else title="选择工作空间后可管理该空间的同步。" type="info" :closable="false" show-icon />
   </section>
 </template>
 
 <style scoped>
-.sync-view { display: grid; gap: 16px; color: var(--ink, #18312f); min-width: 0; }
-.sync-heading, .sync-card-heading, .sync-address, .sync-message, .sync-actions { display: flex; align-items: center; gap: 10px; }
-.sync-heading { gap: 13px; margin-bottom: 4px; min-height: 54px; }
-.sync-heading h2, .sync-card-heading h3, .conflict-item h4 { margin: 0; }
-.sync-heading h2 { font-size: 1.55rem; letter-spacing: -.025em; line-height: 1.2; }
-.sync-heading p { margin: 4px 0 0; color: var(--muted, #52615f); font-size: .84rem; }
-.sync-heading > div { flex: 1; }
-.sync-refresh { flex: 0 0 auto; }
-.sync-glyph {
-  display: inline-grid; place-items: center; flex: 0 0 auto; width: 34px; height: 34px;
-  border-radius: 9px; color: var(--accent-ink, #116558); background: var(--accent-soft, #dff3e9);
-}
-.sync-glyph--hero { width: 46px; height: 46px; border-radius: 12px; }
-.sync-glyph :deep(svg) { width: 17px; height: 17px; }
-.sync-glyph--hero :deep(svg) { width: 23px; height: 23px; }
-.sync-overview { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18.5rem), 1fr)); align-items: start; }
-.sync-card {
-  min-width: 0; display: grid; align-content: start; gap: 14px; padding: 17px;
-  border-radius: 12px; border: 1px solid var(--line, #dfe8e4); background: var(--surface, #fff);
-}
-.sync-card-heading { align-items: center; min-width: 0; }
-.sync-card-heading h3 { flex: 1; font-size: 1.02rem; }
-.sync-card-heading p { margin: 2px 0 0; }
-.sync-badge, .sync-cleanup, .sync-address, .sync-muted, .sync-empty { color: var(--muted, #52615f); font-size: .8rem; }
-.sync-badge { flex: 0 0 auto; padding: 3px 8px; border-radius: 999px; background: var(--tint, #edf3ef); }
-.sync-badge--ready, .sync-message { color: var(--accent-ink, #116558); background: var(--accent-soft, #dff3e9); }
-.sync-empty { margin: 0; padding: 11px 12px; border-radius: 8px; background: var(--tint, #edf3ef); }
-.sync-no-space { display: flex; align-items: center; gap: 8px; }
-.sync-address { justify-content: space-between; flex-wrap: wrap; border-radius: 7px; padding: 8px 10px; background: var(--tint, #edf3ef); }
-.sync-path, code { overflow-wrap: anywhere; }
-code { font-size: .75rem; }
-.sync-field { display: grid; gap: 5px; font-size: .8rem; font-weight: 600; min-width: 0; }
-.sync-field input, .sync-field textarea, .sync-field select { width: 100%; box-sizing: border-box; min-width: 0; font-weight: 400; }
-.sync-field textarea { resize: vertical; }
-.sync-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 11px 9px; }
+.sync-view, .sync-stack, .sync-results { display: grid; gap: 14px; min-width: 0; }
+.sync-heading, .sync-card-heading, .collapse-title { display: flex; align-items: center; gap: 9px; }
+.sync-heading { min-height: 48px; }
+.sync-heading > div, .sync-card-heading h3 { flex: 1; }
+.sync-heading h2, .sync-card-heading h3, .sync-stack h4 { margin: 0; }
+.sync-heading h2 { font-size: 1.4rem; }
+.sync-card-heading h3 { font-size: 1rem; }
+.sync-card-heading > .el-icon, .collapse-title > .el-icon { color: var(--el-color-primary); }
+.sync-overview, .conflict-choices { display: grid; gap: 12px; align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18em), 1fr)); }
+.conflict-choices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12em), 1fr)); margin-top: 7px; }
+.sync-disclosures, .sync-results { margin-top: 12px; }
+.sync-address { margin-bottom: 12px; }
+.sync-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; }
+.sync-form :deep(.el-form-item) { margin: 0; min-width: 0; }
 .sync-span { grid-column: 1 / -1; }
-.sync-check { display: flex; gap: 8px; align-items: center; font-size: .8rem; }
-.sync-check input { margin: 0; }
-.sync-actions { flex-wrap: wrap; gap: 7px; }
-.sync-actions > button, .sync-refresh { display: inline-flex; align-items: center; gap: 6px; }
-.sync-actions :deep(svg), .sync-refresh :deep(svg), .sync-disclosure summary :deep(svg), .sync-no-space :deep(svg) { width: 15px; height: 15px; flex: 0 0 auto; }
-.sync-message { margin: 0; padding: 9px 12px; border-radius: 8px; font-size: .84rem; }
-.sync-message :deep(svg) { width: 16px; height: 16px; flex: 0 0 auto; }
-.sync-message--error { color: var(--danger, #a63035); background: var(--surface, #fff); border: 1px solid currentColor; }
-.sync-disclosure { min-width: 0; border-top: 1px solid var(--line, #dfe8e4); }
-.sync-disclosure summary {
-  display: flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer;
-  font-size: .83rem; font-weight: 600; list-style: none;
-}
-.sync-disclosure summary::-webkit-details-marker { display: none; }
-.sync-disclosure summary .summary-chevron { margin-left: auto; color: var(--muted, #52615f); }
-.sync-disclosure[open] > summary .summary-chevron { transform: rotate(180deg); }
-.sync-disclosure-body { padding: 6px 0 3px; }
-.sync-disclosure-body:not(.sync-actions) { display: grid; gap: 10px; }
-.sync-disclosure-body > button { justify-self: start; }
-.sync-results .sync-muted { margin: 0 0 8px; }
-.sync-list { list-style: none; margin: 0; }
-.sync-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px; padding: 6px 0; }
-.sync-list li + li { border-top: 1px solid var(--line, #dfe8e4); }
-.sync-list li > :first-child { flex: 1 1 7rem; min-width: 0; font-size: .82rem; }
-.sync-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
-.sync-metrics > div { padding: 10px 9px; min-width: 0; border-radius: 8px; background: var(--tint, #edf3ef); }
-.sync-metrics dt { font-size: .74rem; color: var(--muted, #52615f); }
-.sync-metrics dd { margin: 3px 0 0; font-size: .86rem; font-weight: 600; }
-.sync-danger, .sync-conflicts > summary { color: var(--danger, #a63035); }
-.conflict-item { background: var(--tint, #edf3ef); padding: 10px; border-radius: 8px; overflow-wrap: anywhere; }
-.conflict-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 8px; margin-top: 7px; }
-.conflict-version { display: grid; gap: 6px; min-width: 0; align-content: start; padding: 8px; background: var(--surface, #fff); border-radius: 6px; }
-.conflict-version pre { margin: 0; max-height: 8rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.conflict-version button { justify-self: start; }
-@media (max-width: 480px) { .sync-card { padding: 13px; } .sync-heading h2 { font-size: 1.28rem; } }
+.sync-list { list-style: none; margin: 0; padding: 0; }
+.sync-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; }
+.sync-list li + li { border-top: 1px solid var(--el-border-color-lighter); }
+.sync-list li > :first-child { flex: 1 1 7rem; min-width: 0; }
+.sync-path, code, pre { overflow-wrap: anywhere; }
+pre { margin: 0 0 8px; max-height: 8rem; overflow: auto; white-space: pre-wrap; }
 </style>

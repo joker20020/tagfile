@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue'
-import Icon from './Icon.vue'
+import { Check, FullScreen, Minus, Plus } from '@element-plus/icons-vue'
 import {
   clampView, formatGeoSelection, isInView, maxZoom, panView, parseCoordinates, pointInView,
   project, unproject, worldView, zoomView,
@@ -127,7 +127,7 @@ function applySelection() {
 
 <template>
   <div class="geo-picker">
-    <small :id="instructionsId" class="geo-instructions">可点选地图、拖动平移或直接输入坐标。地图获得焦点后可用方向键选点。</small>
+    <el-text :id="instructionsId" type="info" size="small" class="geo-instructions">可点选地图、拖动平移或直接输入坐标。地图获得焦点后可用方向键选点。</el-text>
     <div class="geo-canvas">
       <div class="geo-map" role="region" aria-label="地理标签地图" :aria-describedby="instructionsId"
          :tabindex="disabled ? -1 : 0" :aria-disabled="disabled || undefined" :class="{ dragging: drag?.moved }"
@@ -153,60 +153,59 @@ function applySelection() {
         </svg>
       </div>
       <div class="geo-map-toolbar">
-        <div class="geo-zoom" aria-label="缩放地图" role="group">
-          <button type="button" class="secondary" aria-label="缩小地图" :disabled="disabled || zoom <= 1"
-                  @click="zoomBy(0.5)"><Icon name="minus" /></button>
-          <span class="geo-zoom-level" aria-label="地图缩放倍率">{{ Number(zoom.toFixed(2)) }}×</span>
-          <button type="button" class="secondary" aria-label="放大地图" :disabled="disabled || zoom >= maxZoom"
-                  @click="zoomBy(2)"><Icon name="plus" /></button>
-          <button type="button" class="secondary geo-overview" :disabled="disabled || zoom <= 1"
-                  @click="view = { ...worldView }"><Icon name="globe" />全图</button>
-        </div>
-        <small>底图 Natural Earth</small>
+        <el-space wrap aria-label="缩放地图" role="group">
+          <el-button :icon="Minus" aria-label="缩小地图" :disabled="disabled || zoom <= 1" @click="zoomBy(0.5)" />
+          <el-text class="geo-zoom-level" type="info" aria-label="地图缩放倍率">{{ Number(zoom.toFixed(2)) }}×</el-text>
+          <el-button :icon="Plus" aria-label="放大地图" :disabled="disabled || zoom >= maxZoom" @click="zoomBy(2)" />
+          <el-button :icon="FullScreen" :disabled="disabled || zoom <= 1" @click="view = { ...worldView }">全图</el-button>
+        </el-space>
+        <el-text type="info" size="small">底图 Natural Earth</el-text>
       </div>
     </div>
 
-    <div class="geo-coordinates">
-      <label>纬度
-        <input v-model="latitude" type="text" inputmode="decimal" placeholder="−90 至 90" :disabled="disabled"
-               @change="showSelection" @keydown.enter.prevent="showSelection">
-      </label>
-      <label>经度
-        <input v-model="longitude" type="text" inputmode="decimal" placeholder="−180 至 180" :disabled="disabled"
-               @change="showSelection" @keydown.enter.prevent="showSelection">
-      </label>
-    </div>
-    <small v-if="invalidCoordinates" class="geo-error" role="status">请输入有效的经纬度。</small>
+    <el-form label-position="top" class="geo-coordinate-form" :disabled="disabled" @submit.prevent="applySelection">
+      <div class="geo-coordinates">
+        <el-form-item label="纬度">
+          <el-input v-model="latitude" inputmode="decimal" placeholder="−90 至 90"
+                    @change="showSelection" @keydown.enter.prevent="showSelection" />
+        </el-form-item>
+        <el-form-item label="经度">
+          <el-input v-model="longitude" inputmode="decimal" placeholder="−180 至 180"
+                    @change="showSelection" @keydown.enter.prevent="showSelection" />
+        </el-form-item>
+      </div>
+      <el-alert v-if="invalidCoordinates" title="请输入有效的经纬度。" type="warning" show-icon :closable="false" />
+      <div class="geo-submit">
+        <el-form-item label="标签格式">
+          <el-select v-model="format" aria-label="标签格式">
+            <el-option label="Plus Code" value="PlusCode" />
+            <el-option label="MGRS" value="MGRS" />
+          </el-select>
+        </el-form-item>
+        <el-button type="primary" native-type="submit" :icon="Check" :disabled="!coordinates">应用到所选条目</el-button>
+      </div>
+    </el-form>
     <span class="geo-announcement" role="status" aria-atomic="true">
       {{ coordinates ? `纬度 ${coordinates.latitude}，经度 ${coordinates.longitude}` : '' }}
     </span>
-    <div class="geo-submit">
-      <label>标签格式
-        <select v-model="format" :disabled="disabled">
-          <option value="PlusCode">Plus Code</option>
-          <option value="MGRS">MGRS</option>
-        </select>
-      </label>
-      <button type="button" :disabled="disabled || !coordinates" @click="applySelection"><Icon name="check" />应用到所选条目</button>
-    </div>
   </div>
 </template>
 
 <style scoped>
 .geo-picker { display: grid; min-width: 0; width: 100%; gap: 9px; }
-.geo-instructions, .geo-map-toolbar small { color: var(--muted); font-size: .74rem; line-height: 1.55; }
-.geo-canvas { min-width: 0; border: 1px solid var(--line); border-radius: 9px; background: var(--canvas); }
+.geo-instructions { justify-self: start; }
+.geo-canvas { min-width: 0; border: 1px solid var(--el-border-color); border-radius: var(--el-border-radius-base); background: var(--el-fill-color-light); }
 .geo-map {
   position: relative;
   width: 100%;
   aspect-ratio: 2 / 1;
   overflow: hidden;
-  border-radius: 8px 8px 0 0;
+  border-radius: var(--el-border-radius-base) var(--el-border-radius-base) 0 0;
   background: #e4efef;
   cursor: crosshair;
   touch-action: none;
 }
-.geo-map:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.geo-map:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -3px; }
 .geo-map.dragging { cursor: grabbing; }
 .geo-map[aria-disabled="true"] { cursor: default; }
 .geo-map svg { display: block; width: 100%; height: 100%; pointer-events: none; }
@@ -221,18 +220,15 @@ function applySelection() {
   stroke-linejoin: round;
   paint-order: stroke;
 }
-.geo-marker circle { fill: #137568; stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.geo-marker circle { fill: var(--el-color-primary); stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .geo-marker .geo-marker-halo { stroke: none; opacity: .26; }
 .geo-marker .geo-marker-center { fill: #fff; stroke: none; }
-.geo-map-toolbar, .geo-zoom { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-.geo-map-toolbar { justify-content: space-between; padding: 6px 8px; border-top: 1px solid var(--line); }
-.geo-zoom button { min-width: 29px; min-height: 28px; padding: 3px 6px; }
-.geo-overview { margin-inline-start: 3px; }
-.geo-zoom-level { min-width: 28px; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); font-size: .79rem; }
+.geo-map-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; justify-content: space-between; padding: 6px 8px; border-top: 1px solid var(--el-border-color); }
+.geo-zoom-level { min-width: 28px; text-align: center; font-variant-numeric: tabular-nums; }
+.geo-coordinate-form { display: grid; gap: 8px; min-width: 0; }
 .geo-coordinates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.geo-picker label { display: grid; gap: 4px; color: var(--muted); font-size: .79rem; min-width: 0; }
-.geo-picker :is(input, select) { display: block; box-sizing: border-box; width: 100%; min-width: 0; }
 .geo-submit { display: flex; align-items: end; justify-content: space-between; gap: 7px; flex-wrap: wrap; }
-.geo-error { color: var(--danger); }
+.geo-submit :deep(.el-select) { min-width: 116px; }
+.geo-coordinate-form :deep(.el-form-item) { margin: 0; min-width: 0; }
 .geo-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 </style>

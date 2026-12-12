@@ -6,7 +6,7 @@ Tagfile 是一款面向 Windows 11 x64 的桌面文件管理器。打开任意�
 
 ## 主要功能
 
-- **多工作空间**。每个空间对应一个真实文件夹。可独立浏览、搜索和切换，也可主动跨空间查询。
+- **多工作空间**。每个空间对应一个真实文件夹。可独立浏览、搜索和切换，也可主动跨空间查询。文件页可切换单栏或双栏，两栏能在当前空间内分别导航。把文件或目录拖到另一栏或目标文件夹即可复制。选中文件后，使用栏内的「条目详情」按钮打开底部抽屉。
 - **标签与搜索**。个人和共享标签库、批量打标、组合查询、日期和地理标签。支持 TagSpaces 文件名标签与 `.ts` 伴随文件，地理标签支持离线地图选点、Plus Code 和 MGRS。
 - **自定义字段**。可为文件设置截止日期、状态和完成标记。支持文本、数字、布尔、日期、枚举和多选。更改字段类型前可预览结果，无法转换的值会保留。
 - **外部链接**。可以引用空间外的文件和目录，按需展开目录和预览文件。仅共享链接时同步链接描述及元数据，迁入空间后可同步正文。
@@ -56,7 +56,7 @@ uv run --locked python -m serpens build --mode isolation --format installer --ou
 
 ## 代码与文档
 
-- [`desktop/`](desktop/) 包含 Vue 3、TypeScript 和 Vite 前端。
+- [`desktop/`](desktop/) 包含 Vue 3、Element Plus、TypeScript 和 Vite 前端。
 - [`src-serpens/tagfile/`](src-serpens/tagfile/) 包含 Serpens 应用入口、Python 文件管理、SQLite 索引、同步和 AgentScope 集成。
 - [`src-serpens/tests/`](src-serpens/tests/) 包含宿主、业务、协议和可移植性测试。
 

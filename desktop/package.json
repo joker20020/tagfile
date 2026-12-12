@@ -6,6 +6,8 @@
     "build": "vue-tsc --noEmit && vite build --mode brownfield && vite build --mode isolation"
   },
   "dependencies": {
+    "@element-plus/icons-vue": "2.3.2",
+    "element-plus": "2.14.9",
     "vue": "^3.5.0"
   },
   "devDependencies": {
