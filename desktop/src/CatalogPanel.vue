@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import type { CollapseModelValue, UploadFile, UploadInstance } from 'element-plus'
 import { Check, CollectionTag, Delete, Download, Edit, Operation, Plus, Search, Setting, Sort, Timer, Upload } from '@element-plus/icons-vue'
 import { bridge } from './bridge'
+import { notify } from './notify'
 import FieldEditor, { type Field } from './FieldEditor.vue'
 import GeoPicker from './GeoPicker.vue'
 
@@ -26,7 +27,7 @@ const tagNames = ref('')
 const editing = ref(false)
 const smart = ref('today')
 const smartValue = ref('')
-const error = ref('')
+const loadFailed = ref(false)
 const exported = ref('')
 const busy = ref(false)
 const personal = ref(false)
@@ -52,12 +53,16 @@ async function request<T>(command: string, args: Record<string, unknown> = {}) {
   return bridge.invoke<T>(command, { scope: 'active', workspaceId: props.workspaceId, ...args })
 }
 
-async function evaluate(work: () => Promise<void>) {
+async function evaluate(work: () => Promise<void>, failure: string, success?: string) {
   busy.value = true
-  error.value = ''
-  try { await work() }
-  catch { error.value = '无法保存标签库或字段定义，请检查输入。' }
-  finally { busy.value = false }
+  try {
+    await work()
+    if (success) notify('success', success)
+    return true
+  } catch {
+    notify('error', failure)
+    return false
+  } finally { busy.value = false }
 }
 
 function apply(data: Catalog) {
@@ -68,14 +73,18 @@ function apply(data: Catalog) {
   emit('fields', data.fields)
 }
 
-async function refresh() {
-  await evaluate(async () => apply(await request<Catalog>('catalog.read', { directory: props.directory })))
+async function refresh(manual = false) {
+  loadFailed.value = false
+  const loaded = await evaluate(async () => apply(await request<Catalog>('catalog.read', { directory: props.directory })),
+    '无法读取标签库，请重试。', manual ? '标签库已刷新' : undefined)
+  loadFailed.value = !loaded && !catalog.value
 }
 
-watch(() => [props.workspaceId, props.directory], refresh, { immediate: true })
+watch(() => [props.workspaceId, props.directory], () => refresh(), { immediate: true })
 
 async function save(action: string, values: Record<string, unknown>) {
-  await evaluate(async () => apply(await request<Catalog>('catalog.update', { action, values })))
+  await evaluate(async () => apply(await request<Catalog>('catalog.update', { action, values })),
+    '无法保存标签库，请检查输入。', '标签库已保存')
 }
 
 function saveGroups() {
@@ -154,7 +163,7 @@ async function importLibrary(file: UploadFile) {
     apply(await request<Catalog>('catalog.update', {
       action: personal.value ? 'personal' : 'groups', values: { groups: [...groups.value, ...incoming] },
     }))
-  })
+  }, '无法导入标签库，请检查 JSON 格式。', '标签库已导入')
   upload.value?.clearFiles()
 }
 
@@ -162,7 +171,7 @@ async function addSmart(kind = smart.value, value = smartValue.value) {
   await evaluate(async () => {
     const result = await request<{ tag: string }>('catalog.smart', { kind, value })
     emit('tag', result.tag)
-  })
+  }, '无法生成智能标签，请检查输入。')
 }
 
 function searchAny(group: Group) {
@@ -197,13 +206,11 @@ function presets() {
         {{ editing ? '完成编辑' : '管理' }}
       </el-button>
     </div>
-    <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
-
     <div class="catalog-heading">
       <h3>标签分组</h3>
       <el-button text type="primary" :icon="Search" @click="emit('query', 'tag:untagged')">查看未标记文件</el-button>
     </div>
-    <el-empty v-if="!groups.length" :image-size="66"
+    <el-empty v-if="!groups.length" class="catalog-empty" :image-size="40"
               :description="editing ? '在下方创建分组，或添加一组预设。' : '进入管理模式创建分组或导入已有标签。'" />
     <el-collapse v-else v-model="expandedGroups" class="library-groups">
       <el-collapse-item v-for="(group, i) in groups" :key="groupKey(group, i)" :name="groupKey(group, i)">
@@ -298,7 +305,7 @@ function presets() {
         </el-form>
         <el-space wrap>
           <el-button :icon="CollectionTag" @click="presets">添加预设标签组</el-button>
-          <el-button @click="refresh">重载位置标签</el-button>
+          <el-button @click="refresh(true)">重载位置标签</el-button>
         </el-space>
       </div>
     </el-card>
@@ -403,30 +410,34 @@ function presets() {
       </el-collapse>
     </template>
   </section>
-  <el-alert v-else-if="error" :title="error" type="error" show-icon :closable="false" />
+  <el-empty v-else-if="loadFailed" class="catalog-empty" description="无法读取标签库" :image-size="40">
+    <el-button @click="refresh(true)">重试</el-button>
+  </el-empty>
   <el-skeleton v-else :rows="3" role="status" aria-label="正在读取标签库" />
 </template>
 
 <style scoped>
-.catalog { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.catalog { --el-card-padding: 12px; display: grid; align-content: start; gap: 8px; min-width: 0; }
+.catalog :deep(.el-collapse) { --el-collapse-header-height: 38px; }
+.catalog :deep(.el-collapse-item__content) { padding-block-end: 10px; }
+.catalog-empty { --el-empty-padding: 10px 0; --el-empty-description-margin-top: 5px; --el-empty-bottom-margin-top: 8px; }
 .catalog-toolbar, .catalog-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .catalog-heading h3 { margin: 0; font-size: .9rem; font-weight: 650; }
 .catalog-summary { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; text-align: start; }
 .catalog-summary > .el-icon { color: var(--el-color-primary); }
 .catalog-summary[draggable="true"] { cursor: grab; }
-.library-card-body, .group-editor, .location-group { display: grid; align-content: start; gap: 9px; min-width: 0; }
+.library-card-body, .group-editor, .location-group { display: grid; align-content: start; gap: 8px; min-width: 0; }
+.library-card-body > .el-button { justify-self: start; }
 .catalog-tags :deep(.el-space__item) { min-inline-size: 0; max-inline-size: 100%; }
 .catalog-tag { max-inline-size: 100%; overflow: hidden; }
 .catalog-tag :deep(span) { overflow: hidden; text-overflow: ellipsis; }
 .group-editor { padding-block-start: 10px; border-top: 1px solid var(--el-border-color-lighter); }
 .tag-editors { margin-block: 2px; }
 .catalog-inline-form, .catalog-form-grid { display: grid; gap: 8px; min-width: 0; }
-.catalog-inline-form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
-.catalog-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.catalog-inline-form { display: flex; flex-wrap: wrap; align-items: end; }
+.catalog-inline-form > .el-input { flex: 1 1 140px; min-width: 0; }
+.catalog-inline-form > .el-button { flex: 0 0 auto; }
+.catalog-form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); }
 .catalog-form { margin: 0; }
-.catalog-form :deep(.el-form-item) { margin-block-end: 9px; }
-@media (max-width: 360px) {
-  .catalog-inline-form, .catalog-form-grid { grid-template-columns: 1fr; }
-  .catalog-inline-form button { justify-self: start; }
-}
+.catalog-form :deep(.el-form-item) { margin-block-end: 8px; }
 </style>

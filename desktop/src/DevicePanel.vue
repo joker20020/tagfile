@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Connection, Download, FolderOpened, Link, Lock, Monitor, Plus, Refresh, Search, Setting, Warning } from '@element-plus/icons-vue'
 import { bridge } from './bridge'
+import { notify } from './notify'
 
 interface Peer { deviceId: string; host: string; port: number }
 interface Device { deviceId: string; certificate: string; peers: Peer[] }
@@ -31,8 +32,6 @@ const peer = ref('')
 const remoteSpaces = ref<string[]>([])
 const remoteChecked = ref(false)
 const status = ref<SyncState | null>(null)
-const error = ref('')
-const notice = ref('')
 const busy = ref(false)
 const pairingSections = ref<string[]>([])
 const localSections = ref<string[]>([])
@@ -46,11 +45,9 @@ async function send<T>(action: string, values: Record<string, unknown> = {}, spa
 }
 
 async function run(work: () => Promise<void>) {
-  error.value = ''
-  notice.value = ''
   busy.value = true
   try { await work() }
-  catch { error.value = '同步操作未完成。请核对设备证书、网络地址和空间授权。' }
+  catch { notify('error', '同步操作未完成。请核对设备证书、网络地址和空间授权。') }
   finally { busy.value = false }
 }
 
@@ -65,6 +62,7 @@ async function pair() {
     await send('pair', { certificate: certificate.value, fingerprint: fingerprint.value.trim(), host: host.value, port: port.value })
     certificate.value = ''
     await refresh()
+    notify('success', '设备已配对。')
   })
 }
 
@@ -72,13 +70,14 @@ async function listen() {
   await run(async () => {
     const result = await send<{ host: string; port: number }>('listen', { host: listenHost.value, port: listenPort.value, advertise: advertise.value })
     standalone.value = result.host + ':' + result.port
+    notify('success', '设备监听已启动。')
   })
 }
 
 async function workspace(action: string, values: Record<string, unknown> = {}) {
   await run(async () => {
     await send(action, { deviceId: peer.value, ...values }, true)
-    notice.value = action === 'sync' ? '已加入后台任务。' : '同步设置已保存。'
+    notify('success', action === 'sync' ? '已加入后台任务。' : '同步设置已保存。')
     await refresh()
   })
 }
@@ -87,7 +86,7 @@ async function join(workspaceId: string) {
   await run(async () => {
     const chosen = await send<Space | null>('join', { workspaceId, deviceId: peer.value })
     if (chosen) {
-      if (chosen.rejoin) notice.value = '已切换到新目录，正在验证检查点并重新引导。'
+      if (chosen.rejoin) notify('info', '已切换到新目录，正在验证检查点并重新引导。')
       emit('joined', chosen)
     }
   })
@@ -107,9 +106,6 @@ watch(() => props.workspaceId, () => run(refresh), { immediate: true })
       </div>
       <el-button :icon="Refresh" :disabled="busy" @click="run(refresh)">刷新</el-button>
     </div>
-    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-    <el-alert v-if="notice" :title="notice" type="success" :closable="false" show-icon role="status" />
-
     <div class="sync-overview">
       <el-card shadow="never" aria-labelledby="paired-devices">
         <template #header>
@@ -148,7 +144,7 @@ watch(() => props.workspaceId, () => run(refresh), { immediate: true })
             </template>
           </div>
         </template>
-        <el-empty v-else :image-size="38" :description="device ? '尚未配对设备' : busy ? '正在读取设备信息…' : '设备信息不可用'" />
+        <el-text v-else type="info">{{ device ? '尚未配对设备' : busy ? '正在读取设备信息…' : '设备信息不可用' }}</el-text>
 
         <el-collapse v-model="pairingSections" class="sync-disclosures">
           <el-collapse-item name="pair" title="手动配对">
@@ -156,7 +152,7 @@ watch(() => props.workspaceId, () => run(refresh), { immediate: true })
             <div class="sync-stack">
               <div>
                 <el-button :icon="Search" :disabled="busy"
-                           @click="run(async () => { discovered = await send<Peer[]>('discover'); if (!discovered.length) notice = '未找到可发现的局域网设备。' })">
+                           @click="run(async () => { discovered = await send<Peer[]>('discover'); if (!discovered.length) notify('info', '未找到可发现的局域网设备。') })">
                   查找局域网设备
                 </el-button>
               </div>
@@ -287,16 +283,18 @@ watch(() => props.workspaceId, () => run(refresh), { immediate: true })
 </template>
 
 <style scoped>
-.sync-view, .sync-stack, .sync-results { display: grid; gap: 14px; min-width: 0; }
+.sync-view { --el-card-padding: 14px; }
+.sync-view, .sync-overview, .sync-stack, .sync-results { display: grid; gap: 10px; min-width: 0; }
 .sync-heading, .sync-card-heading, .collapse-title { display: flex; align-items: center; gap: 9px; }
-.sync-heading { min-height: 48px; }
+.sync-heading { padding-block: 4px; }
 .sync-heading > div, .sync-card-heading h3 { flex: 1; }
 .sync-heading h2, .sync-card-heading h3, .sync-stack h4 { margin: 0; }
 .sync-heading h2 { font-size: 1.4rem; }
 .sync-card-heading h3 { font-size: 1rem; }
 .sync-card-heading > .el-icon, .collapse-title > .el-icon { color: var(--el-color-primary); }
-.sync-overview, .conflict-choices { display: grid; gap: 12px; align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18em), 1fr)); }
-.conflict-choices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12em), 1fr)); margin-top: 7px; }
+.conflict-choices { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12em), 1fr)); margin-top: 7px; }
+.conflict-choices :deep(.el-card__body) { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: start; }
+.conflict-choices .el-button { margin-top: auto; }
 .sync-disclosures, .sync-results { margin-top: 12px; }
 .sync-address { margin-bottom: 12px; }
 .sync-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; }

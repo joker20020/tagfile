@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Check, Connection, Document, FolderOpened, List, Lock, MagicStick, Refresh, Setting, View, Warning } from '@element-plus/icons-vue'
 import { bridge } from './bridge'
+import { notify } from './notify'
 
 interface Model { endpoint: string; model: string; hasKey: boolean }
 interface Suggestion {
@@ -20,8 +21,6 @@ const role = ref('text')
 const endpoint = ref('')
 const model = ref('')
 const apiKey = ref('')
-const error = ref('')
-const notice = ref('')
 const busy = ref(false)
 const background = ref(false)
 const autoWrite = ref(false)
@@ -46,10 +45,8 @@ async function call<T>(action: string, values: Record<string, unknown> = {}, wor
 
 async function run(work: () => Promise<void>) {
   busy.value = true
-  error.value = ''
-  notice.value = ''
   try { await work() }
-  catch { error.value = 'AI 操作未完成。请检查模型能力、凭据、文件状态及授权范围。' }
+  catch { notify('error', 'AI 操作未完成。请检查模型能力、凭据、文件状态及授权范围。') }
   finally { busy.value = false }
 }
 
@@ -76,7 +73,7 @@ async function configure() {
     settings.value = await call('configure', { role: role.value, endpoint: endpoint.value, model: model.value,
       ...(apiKey.value ? { apiKey: apiKey.value } : {}) })
     showModel()
-    notice.value = '模型配置已保存。'
+    notify('success', '模型配置已保存。')
   })
 }
 
@@ -98,7 +95,7 @@ async function analyze() {
     await call('analyze', { entryIds: previews.value.filter(item => !item.error).map(item => item.entryId),
       directoryId: props.directoryId, previewToken: previewToken.value }, true)
     clearPreview()
-    notice.value = '已加入分析任务，完成后可刷新建议列表。'
+    notify('success', '已加入分析任务，完成后可刷新建议列表。')
   })
 }
 
@@ -118,7 +115,7 @@ async function savePermission() {
   await run(async () => {
     await call('permission', { directoryId: props.directoryId, background: background.value,
       autoWrite: autoWrite.value, allowExternal: allowExternal.value }, true)
-    notice.value = '空间授权已保存。'
+    notify('success', '空间授权已保存。')
   })
 }
 
@@ -148,8 +145,6 @@ watch(() => [props.entryIds.join(','), props.directoryId], clearPreview)
         <el-text type="info">预览分析输入，审阅模型生成的标签与字段建议</el-text>
       </div>
     </div>
-    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-    <el-alert v-if="notice" :title="notice" type="success" :closable="false" show-icon role="status" />
 
     <el-card shadow="never" class="ai-model">
       <el-collapse v-model="modelSections">
@@ -178,7 +173,7 @@ watch(() => [props.entryIds.join(','), props.directoryId], clearPreview)
               <el-button type="primary" native-type="submit" :disabled="busy">保存配置</el-button>
               <el-button :icon="Connection" :disabled="busy || !settings[role]" @click="run(async () => {
                 const capabilities = await call<Record<string, boolean>>('test', { role })
-                notice = '模型能力：' + Object.entries(capabilities).filter(([, value]) => value).map(([key]) => key).join('、')
+                notify('info', '模型能力：' + Object.entries(capabilities).filter(([, value]) => value).map(([key]) => key).join('、'))
               })">测试连接</el-button>
             </el-space>
           </el-form>
@@ -312,9 +307,10 @@ watch(() => [props.entryIds.join(','), props.directoryId], clearPreview)
 </template>
 
 <style scoped>
-.ai-view, .ai-stack, .ai-options, .suggestions { display: grid; gap: 12px; min-width: 0; }
+.ai-view { --el-card-padding: 14px; }
+.ai-view, .ai-stack, .ai-options, .suggestions { display: grid; gap: 10px; min-width: 0; }
 .ai-heading, .ai-card-heading, .collapse-title, .suggestion-heading, .ai-approval, .ai-edit { display: flex; align-items: center; gap: 8px; }
-.ai-heading { min-height: 48px; }
+.ai-heading { padding-block: 4px; }
 .ai-heading h2, .ai-card-heading h3 { margin: 0; }
 .ai-heading h2 { font-size: 1.4rem; }
 .ai-card-heading { flex-wrap: wrap; }
@@ -325,7 +321,7 @@ watch(() => [props.entryIds.join(','), props.directoryId], clearPreview)
 .ai-model :deep(.el-card__body) { padding-block: 0; }
 .ai-model :deep(.el-collapse-item__wrap), .ai-model :deep(.el-collapse-item__header) { border: 0; }
 .ai-model :deep(.el-collapse-item__content) { padding-bottom: var(--el-card-padding, 20px); }
-.ai-config-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px; }
+.ai-config-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 10px; }
 .ai-config-form :deep(.el-form-item), .ai-edit :deep(.el-form-item) { margin: 0; min-width: 0; }
 .ai-span { grid-column: 1 / -1; }
 .ai-options { gap: 4px; justify-items: start; }
@@ -333,7 +329,7 @@ watch(() => [props.entryIds.join(','), props.directoryId], clearPreview)
 .analysis-heading > div, .preview-title { min-width: 0; }
 .preview-title, .suggestion-heading { flex-wrap: wrap; }
 .preview-segment { margin: 0; max-height: 11rem; overflow: auto; white-space: pre-wrap; padding: 8px; background: var(--el-fill-color-light); border-radius: var(--el-border-radius-base); }
-.preview-images { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
+.preview-images { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: 8px; }
 .preview-images figure { margin: 0; }
 .analysis-preview { width: 100%; height: 9rem; }
 .preview-images figcaption { font-size: var(--el-font-size-small); color: var(--el-text-color-secondary); }

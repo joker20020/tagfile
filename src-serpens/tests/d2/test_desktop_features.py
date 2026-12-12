@@ -63,6 +63,16 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
                   "external file preview")
         window.evaluate('document.querySelector(".el-drawer.btt .el-drawer__close-btn").click(); null')
         click('[data-pane="left"] .entry-button', "photos.txt")
+        inspect()
+
+        def original_status_response():
+            requests = {row["id"] for row in host.trace if row["stage"] == "handler" and row["operation"] == "links.original"}
+            return next((row["operation"] for row in host.trace
+                         if row["stage"] == "queued_for_page" and row["id"] in requests), None)
+
+        host.wait(original_status_response, "original status for a regular file")
+        assert original_status_response() == "result"
+        window.evaluate('document.querySelector(".el-drawer.btt .el-drawer__close-btn").click(); null')
         click(".catalog-toggle", "标签库")
         click('[aria-label="标签库"] button', "管理")
         click('[aria-label="标签库"] .el-collapse-item__header', "自定义字段定义")
@@ -97,7 +107,7 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path):
     import ctypes as c
     from ctypes import wintypes as w
 
-    from serpens.host.win32 import api, user
+    from serpens.host.win32 import api, user, window_dpi
     from serpens.host.windows import WindowsApp
 
     loader = os.environ.get("SERPENS_WEBVIEW2_LOADER")
@@ -114,6 +124,7 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path):
     with WindowsApp(Path(loader), project, tmp_path / "webview", mode,
                     commands=app.commands, topics=app.topics, visible=True) as host:
         main = host.windows["main"]
+        scale = window_dpi(main.hwnd) / 96
 
         def click(selector):
             main.evaluate(f"document.querySelector({json.dumps(selector)}).click(); null")
@@ -122,7 +133,7 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path):
             return main.evaluate(f"Boolean(document.querySelector({json.dumps(selector)})?.getClientRects().length)")
 
         host.wait(lambda: visible('.entry-button'), "file browser mounted")
-        assert resize(main.hwnd, None, 0, 0, 1260, 810, 0x0006)
+        assert resize(main.hwnd, None, 0, 0, round(1260 * scale), round(810 * scale), 0x0006)
         host.wait(lambda: main.evaluate('innerWidth > 1090'), "wide WebView viewport")
         assert visible('[data-pane="left"]') and visible('[data-pane="right"]')
         for route, panel in (('devices', '.sync-view'), ('ai', '.ai-view'), ('jobs', '.job-panel')):
@@ -133,7 +144,7 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path):
         host.wait(lambda: main.evaluate('document.activeElement?.id === "file-search-left"'), "search keyboard shortcut")
         assert visible('.file-view')
 
-        assert resize(main.hwnd, None, 0, 0, 400, 700, 0x0006)
+        assert resize(main.hwnd, None, 0, 0, round(400 * scale), round(700 * scale), 0x0006)
         host.wait(lambda: main.evaluate('innerWidth < 510'), "narrow WebView viewport")
         click('[aria-label="切换为深色外观"]')
         host.wait(lambda: main.evaluate('document.documentElement.classList.contains("dark")'), "dark appearance")

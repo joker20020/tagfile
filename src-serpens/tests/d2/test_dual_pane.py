@@ -108,3 +108,87 @@ def test_dual_pane_copies_in_both_directions_and_opens_a_bottom_drawer(mode, tmp
                   "dismiss the details drawer")
         interact('.dual-toggle')
         host.wait(lambda: not has('[data-pane="right"]'), "switch back to a single file pane")
+
+
+@pytest.mark.parametrize("mode", ["brownfield", "isolation"])
+@pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
+def test_file_context_menu_and_sidebar(mode, tmp_path):
+    from serpens.host.windows import WindowsApp
+
+    loader = os.environ.get("SERPENS_WEBVIEW2_LOADER")
+    if not loader:
+        pytest.skip("Set SERPENS_WEBVIEW2_LOADER for real WebView2 tests")
+    root = tmp_path / "workspace"
+    target = root / "归档"
+    target.mkdir(parents=True)
+    (root / "计划.txt").write_text("source", encoding="utf-8")
+    device = tmp_path / "device"
+    WorkspaceRegistry(device).open(root)
+    app = create_app(device_dir=device)
+    project = Path(__file__).resolve().parents[2]
+
+    with WindowsApp(Path(loader), project, tmp_path / "webview", mode,
+                    commands=app.commands, topics=app.topics, visible=True) as host:
+        window = host.windows["main"]
+
+        def visible(selector):
+            return window.evaluate(f"Boolean(document.querySelector({json.dumps(selector)})?.getClientRects().length)")
+
+        def click(selector):
+            window.evaluate(f"document.querySelector({json.dumps(selector)}).click(); null")
+
+        def idle():
+            return window.evaluate('document.querySelector(".file-view").getAttribute("aria-busy") === "false"')
+
+        def command(selector, name, *, keyboard=False):
+            host.wait(idle, "file commands ready")
+            event = "new KeyboardEvent('keydown', {key: 'F10', shiftKey: true, bubbles: true, cancelable: true})" if keyboard else (
+                "new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 150, clientY: 160})"
+            )
+            window.evaluate(f"document.querySelector({json.dumps(selector)}).dispatchEvent({event}); null")
+            item = f'.file-context-menu [data-file-command="{name}"]'
+            host.wait(lambda: visible(item), f"context menu command {name}")
+            click(item)
+
+        original = '[data-pane="left"] [data-entry-path="计划.txt"]'
+        archive = '[data-pane="right"] [data-entry-path="归档"]'
+        archived_plan = '[data-pane="right"] [data-entry-path="归档/计划.txt"]'
+        host.wait(lambda: visible(original) and visible(archive) and idle(), "mounted file panes")
+        assert visible('.app-sidebar [data-view="files"]')
+        if not window.evaluate('document.querySelector(".sidebar-toggle").getAttribute("aria-expanded") === "true"'):
+            click('.sidebar-toggle')
+        click('.sidebar-toggle')
+        host.wait(lambda: window.evaluate('document.querySelector(".sidebar-toggle").getAttribute("aria-expanded") === "false"'),
+                  "collapse left navigation")
+
+        command(original, "details", keyboard=True)
+        host.wait(lambda: visible('.el-drawer.btt .detail-header'), "details from the context menu")
+        click('.el-drawer.btt .el-drawer__close-btn')
+        command(original, "copy")
+        host.wait(lambda: visible('.el-notification'), "an operation toast appears")
+        command(archive, "paste")
+        host.wait(lambda: (target / "计划.txt").is_file(), "paste copies into the right-clicked directory")
+        assert (root / "计划.txt").is_file()
+        host.wait(lambda: not visible('.el-notification'), "operation toast dismisses automatically")
+
+        command(original, "cut")
+        command(archive, "paste")
+        host.wait(lambda: visible('.el-notification.error'), "moving onto a same-name entry is reported")
+        assert (root / "计划.txt").is_file()
+        with_new_name = root / "记录.txt"
+        with_new_name.write_text("other", encoding="utf-8")
+        click('[data-pane="left"] [aria-label="刷新"]')
+        record = '[data-pane="left"] [data-entry-path="记录.txt"]'
+        host.wait(lambda: visible(record), "new file appears")
+        command(record, "cut")
+        command(archive, "paste")
+        host.wait(lambda: (target / "记录.txt").is_file() and not with_new_name.exists(), "cut moves into the target")
+
+        host.wait(idle, "move finished")
+        window.evaluate(f"document.querySelector({json.dumps(archive)}).dispatchEvent(new MouseEvent('dblclick', {{bubbles: true}})); null")
+        host.wait(lambda: visible(archived_plan), "open destination folder")
+        command(archived_plan, "recycle")
+        host.wait(lambda: visible('.el-message-box__btns .el-button--primary'), "confirm recoverable deletion")
+        click('.el-message-box__btns .el-button--primary')
+        host.wait(lambda: not (target / "计划.txt").exists(), "delete the selected file")
+        assert (root / "计划.txt").is_file()

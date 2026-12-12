@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Box, Connection, CopyDocument, MagicStick, Refresh, Search } from '@element-plus/icons-vue'
 import { bridge } from './bridge'
+import { notify } from './notify'
 
 interface Job {
   id: string
@@ -20,7 +21,6 @@ const loading = ref(true)
 const polling = ref(false)
 const cancelling = ref<string | null>(null)
 const refreshError = ref('')
-const cancelError = ref('')
 const statuses: Record<string, string> = {
   queued: '排队中', running: '进行中', completed: '已完成', failed: '失败', cancelled: '已取消', interrupted: '已中断',
 }
@@ -70,7 +70,10 @@ async function refresh() {
     refreshError.value = ''
     if (finished.length) emit('changed')
   } catch {
-    if (version === generation) refreshError.value = '任务列表暂不可用。'
+    if (version === generation && !refreshError.value) {
+      refreshError.value = '任务列表暂不可用。'
+      notify('error', refreshError.value)
+    }
   } finally {
     if (version === generation) {
       loading.value = false
@@ -82,12 +85,11 @@ async function refresh() {
 async function cancel(id: string) {
   const version = generation
   cancelling.value = id
-  cancelError.value = ''
   try {
     await bridge.invoke('jobs.cancel', { scope: 'active', workspaceId: props.workspaceId, jobId: id })
     if (version === generation) await refresh()
   } catch {
-    if (version === generation) cancelError.value = '未能取消任务，请重试。'
+    if (version === generation) notify('error', '未能取消任务，请重试。')
   } finally {
     if (version === generation) cancelling.value = null
   }
@@ -100,7 +102,6 @@ watch(() => props.workspaceId, () => {
   loading.value = Boolean(props.workspaceId)
   cancelling.value = null
   refreshError.value = ''
-  cancelError.value = ''
   void refresh()
 })
 onMounted(() => { void refresh(); timer = setInterval(refresh, 1250) })
@@ -116,7 +117,6 @@ onUnmounted(() => { generation += 1; clearInterval(timer) })
           <el-button :icon="Refresh" :aria-busy="polling" :disabled="!workspaceId" @click="refresh">刷新</el-button>
         </div>
       </template>
-      <el-alert v-if="refreshError || cancelError" :title="cancelError || refreshError" type="error" show-icon :closable="false" />
       <el-tabs v-model="filter" aria-label="任务状态筛选">
         <el-tab-pane v-for="option in filters" :key="option.id" :label="option.label" :name="option.id">
           <template #label>

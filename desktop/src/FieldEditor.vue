@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Check, Document, Plus, Search } from '@element-plus/icons-vue'
 import { bridge } from './bridge'
+import { notify } from './notify'
 
 export interface Field { id?: string; name: string; type: string; options: string[]; archived?: boolean }
 
@@ -36,7 +37,6 @@ const options = ref('')
 const preview = ref<Preview | null>(null)
 const committed = ref(false)
 const busy = ref(false)
-const error = ref('')
 let requestGeneration = 0
 
 const usesOptions = computed(() => ['enum', 'multi'].includes(draft.value.type))
@@ -63,7 +63,6 @@ function selectField(field?: Field) {
   draft.value = field ? { ...field } : emptyField()
   options.value = field?.options.join('\n') ?? ''
   clearPreview()
-  error.value = ''
 }
 
 function clearPreview() {
@@ -84,11 +83,10 @@ async function run(work: (workspaceId: string, current: () => boolean) => Promis
   const workspaceId = props.workspaceId
   const current = () => requestGeneration === generation && props.workspaceId === workspaceId
   busy.value = true
-  error.value = ''
   try {
     await work(workspaceId, current)
   } catch {
-    if (current()) error.value = message
+    if (current()) notify('error', message)
   } finally {
     if (current()) busy.value = false
   }
@@ -109,7 +107,7 @@ function saveField(review?: Preview) {
   const values = definition.value
   if (!values.name) return
   if (props.fields.some(field => field.name === values.name && field.id !== values.id)) {
-    error.value = '字段名称已被使用。'
+    notify('error', '字段名称已被使用。')
     return
   }
   return run(async (workspaceId, current) => {
@@ -126,6 +124,7 @@ function saveField(review?: Preview) {
       committed.value = true
     }
     emit('saved')
+    if (!review) notify('success', '字段已保存。')
   }, review ? '无法确认字段迁移。请重新预览，查看当前值后再确认。' : '无法保存字段，请检查字段名称和选项。')
 }
 
@@ -178,7 +177,6 @@ function showValue(value: unknown) {
           </el-form>
         </el-card>
 
-        <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
         <section v-if="preview" class="field-review" aria-label="字段变更预览">
           <el-card shadow="never">
             <div class="field-editor-body">

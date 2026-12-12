@@ -156,7 +156,10 @@ def register_local(command, require_workspace, jobs, pick_external, device_dir):
     @command("links.original", "workspace:edit", workspaceId=str, entryId=str, action=str)
     def link_original(*, scope, workspaceId, entryId, action, context):
         links = require_workspace(context, workspaceId).links
-        return {"status": links.original, "move": links.move_original, "restore": links.restore_original}[action](entryId)
+        if action == "status":
+            # The absence of an external original is expected for ordinary files.
+            return {"original": links.original(entryId)}
+        return {"move": links.move_original, "restore": links.restore_original}[action](entryId)
 
     @command("entries.bulk", "workspace:edit", workspaceId=str, items=list, changes=dict, operationId=str)
     def bulk(*, scope, workspaceId, items, changes, operationId, context):

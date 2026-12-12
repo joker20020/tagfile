@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { ArrowLeft, Close, Document, Folder, Link, Plus, Refresh, RefreshLeft, TopRight, Upload } from '@element-plus/icons-vue'
 import { bridge } from './bridge'
+import { notify } from './notify'
 
 interface ExternalEntry { path: string; name: string; directory: boolean; size: number }
 interface BrowsePage { name: string; entries: ExternalEntry[]; total: number; nextOffset: number | null; skipped: string[] }
@@ -21,8 +22,7 @@ const plan = ref<MigrationPlan | null>(null)
 const original = ref<Original | null>(null)
 const confirming = ref(false)
 const busy = ref(false)
-const error = ref('')
-const notice = ref('')
+const previewFailed = ref(false)
 
 function request<T>(command: string, args: Record<string, unknown> = {}) {
   return bridge.invoke<T>(command, { scope: 'active', workspaceId: props.workspaceId, entryId: props.entryId, ...args },
@@ -32,10 +32,8 @@ function request<T>(command: string, args: Record<string, unknown> = {}) {
 async function run(work: () => Promise<void>) {
   if (busy.value) return
   busy.value = true
-  error.value = ''
-  notice.value = ''
   try { await work() }
-  catch { error.value = '无法完成操作。请核对链接绑定、文件状态及目标位置。' }
+  catch { notify('error', '无法完成操作。请核对链接绑定、文件状态及目标位置。') }
   finally { busy.value = false }
 }
 
@@ -54,7 +52,13 @@ function select(row: ExternalEntry) {
   return run(async () => {
     current.value = row
     text.value = null
-    text.value = (await request<{ text: string | null }>('links.previewChild', { path: row.path })).text
+    previewFailed.value = false
+    try {
+      text.value = (await request<{ text: string | null }>('links.previewChild', { path: row.path })).text
+    } catch (failure) {
+      previewFailed.value = true
+      throw failure
+    }
   })
 }
 
@@ -67,7 +71,7 @@ function sizeLabel(bytes: number) {
 function addChild(row: ExternalEntry) {
   return run(async () => {
     await request('links.addChild', { path: row.path, directory: props.directory, operationId: crypto.randomUUID() })
-    notice.value = '已在当前文件夹创建独立链接。'
+    notify('success', '已在当前文件夹创建独立链接。')
     emit('changed')
   })
 }
@@ -83,7 +87,7 @@ function materialize() {
   return run(async () => {
     await request('links.materialize', { path: destination.value, operationId: crypto.randomUUID() })
     plan.value = null
-    notice.value = '迁入任务已提交。'
+    notify('success', '迁入任务已提交。')
     emit('changed')
   })
 }
@@ -92,12 +96,16 @@ function manageOriginal(action: 'move' | 'restore') {
   return run(async () => {
     original.value = await request<Original>('links.original', { action })
     confirming.value = false
+    notify('success', action === 'restore' ? '原件已恢复。' : '原件已移至可恢复位置。')
   })
 }
 
 onMounted(async () => {
   if (props.kind !== 'link') {
-    await run(async () => { original.value = await request<Original | null>('links.original', { action: 'status' }) })
+    await run(async () => {
+      const result = await request<{ original: Original | null }>('links.original', { action: 'status' })
+      original.value = result.original
+    })
   }
 })
 </script>
@@ -114,8 +122,6 @@ onMounted(async () => {
       </template>
 
       <div class="linked-stack">
-        <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
-        <el-alert v-if="notice" :title="notice" type="success" show-icon :closable="false" role="status" />
         <template v-if="kind === 'link'">
           <div v-if="targetKind === 'directory' && !page">
             <el-button :icon="Folder" :loading="busy" @click="browse()">展开外部目录</el-button>
@@ -135,7 +141,7 @@ onMounted(async () => {
                            @click="page = null; current = null" />
               </el-space>
             </div>
-            <div class="linked-columns" :class="{ 'with-preview': current }">
+            <div class="linked-stack">
               <div class="linked-stack">
                 <el-table :data="page.entries" row-key="path" max-height="240" empty-text="此外部文件夹中没有可浏览的条目">
                   <el-table-column label="名称" min-width="140">
@@ -178,7 +184,7 @@ onMounted(async () => {
                 </template>
                 <pre v-if="text !== null" class="linked-preview">{{ text }}</pre>
                 <el-text v-else-if="busy" type="info" role="status">正在读取预览</el-text>
-                <el-text v-else-if="!error" type="info">此文件未提供文本预览。</el-text>
+                <el-text v-else-if="!busy && !previewFailed" type="info">此文件未提供文本预览。</el-text>
               </el-card>
             </div>
           </section>
@@ -237,10 +243,9 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.linked-stack { display: grid; gap: 12px; min-width: 0; }
+.linked-stack { --el-card-padding: 12px; display: grid; gap: 8px; min-width: 0; }
 .linked-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .linked-toolbar strong { overflow-wrap: anywhere; }
-.linked-columns { display: grid; gap: 12px; align-items: start; }
 .linked-entry { max-width: 100%; }
 .linked-entry :deep(span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .linked-preview {
@@ -250,8 +255,5 @@ onMounted(async () => {
   color: var(--el-text-color-primary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-@media (min-width: 840px) {
-  .linked-columns.with-preview { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 }
 </style>
