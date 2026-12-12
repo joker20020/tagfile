@@ -55,7 +55,7 @@ class WorkspaceRegistry:
             row = self._state["workspaces"][workspace_id]
             return Workspace(workspace_id, Path(row["root"]), row["directory"])
 
-    def open(self, directory: Path) -> Workspace:
+    def open(self, directory: Path, *, rejoin_workspace: str | None = None) -> Workspace:
         root = directory.resolve(strict=True)
         if not root.is_dir():
             raise NotADirectoryError(root)
@@ -77,15 +77,36 @@ class WorkspaceRegistry:
                     raise ValueError("工作空间格式版本不受支持。")
                 workspace_id = str(UUID(data["id"]))
             else:
+                if rejoin_workspace is not None:
+                    raise ValueError("重新加入的目录缺少工作空间清单。")
                 if any(space.root == root for space in self.list()):
                     raise ValueError("该路径的工作空间标识已丢失。")
                 workspace_id = str(uuid4())
                 write_json(manifest, {"id": workspace_id, "version": 1})
             row = self._state["workspaces"].get(workspace_id)
-            if row and Path(row["root"]) != root and Path(row["root"]).is_dir():
+            retired = self._state.get("retiredRoots", {}).get(workspace_id, [])
+            info = root.stat()
+            identity = [info.st_dev, info.st_ino]
+            if any(Path(prior["path"]) == root or (
+                    prior.get("identity") is not None and info.st_ino and prior["identity"] == identity)
+                   for prior in retired):
+                raise ValueError("该目录已被替换。请选择重新加入后使用的工作空间目录。")
+            if rejoin_workspace is not None and workspace_id != rejoin_workspace:
+                raise ValueError("重新加入的工作空间标识与授权记录不同。")
+            if row and Path(row["root"]) != root and Path(row["root"]).is_dir() and rejoin_workspace != workspace_id:
                 raise ValueError("同一工作空间已在另一个位置打开。")
+            if rejoin_workspace == workspace_id and row and Path(row["root"]) != root:
+                previous_root = Path(row["root"])
+                prior_identity = row.get("identity")
+                if previous_root.is_dir():
+                    previous = previous_root.stat()
+                    prior_identity = [previous.st_dev, previous.st_ino]
+                self._state.setdefault("retiredRoots", {}).setdefault(workspace_id, []).append(
+                    {"path": str(previous_root), "identity": prior_identity},
+                )
             self._state["workspaces"][workspace_id] = {
-                "root": str(root), "directory": row["directory"] if row else "",
+                "root": str(root), "directory": row["directory"] if row and rejoin_workspace is None else "",
+                "identity": identity,
             }
             self._state["active"] = workspace_id
             if row and Path(row["root"]) != root:

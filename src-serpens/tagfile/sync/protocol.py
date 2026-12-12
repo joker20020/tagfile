@@ -8,8 +8,8 @@ from threading import BoundedSemaphore
 from .identity import canonical
 
 
-VERSION = [1, 0]
-FEATURES = ["signed-journal", "sha256-fixed-1m", "selective-content"]
+VERSION = [1, 1]
+FEATURES = ["signed-journal", "sha256-fixed-1m", "selective-content", "retired-history", "rejoin-receipt"]
 MAX_FRAME = 8 * 1024 * 1024
 TIMEOUT = 15
 
@@ -59,6 +59,12 @@ def call(stream, operation, **parameters):
     return response["value"]
 
 
+def compatible(version, features):
+    return (isinstance(version, list) and len(version) == 2 and type(version[0]) is int
+            and version[0] == VERSION[0] and type(version[1]) is int and isinstance(features, list)
+            and all(feature in features for feature in FEATURES))
+
+
 @contextmanager
 def connect(identity, peer):
     with socket.create_connection((peer["host"], peer["port"]), timeout=TIMEOUT) as raw:
@@ -66,7 +72,9 @@ def connect(identity, peer):
             if identity.authenticated(channel) != peer["deviceId"]:
                 raise PermissionError("设备证书与配对指纹不匹配")
             with channel.makefile("rwb") as stream:
-                call(stream, "hello", version=VERSION, features=FEATURES)
+                peer_info = call(stream, "hello", version=VERSION, features=FEATURES)
+                if not isinstance(peer_info, dict) or not compatible(peer_info.get("version"), peer_info.get("features")):
+                    raise ValueError("同步协议版本或必要特性不兼容，请更新设备。")
                 yield stream
 
 
@@ -91,9 +99,7 @@ class PeerHandler(BaseRequestHandler):
         request = read_message(stream)
         version = request.get("version")
         features = request.get("features")
-        if (request.get("op") != "hello" or not isinstance(version, list) or len(version) != 2
-                or type(version[0]) is not int or version[0] != VERSION[0] or type(version[1]) is not int
-                or not isinstance(features, list) or any(feature not in features for feature in FEATURES)):
+        if request.get("op") != "hello" or not compatible(version, features):
             write_message(stream, {"error": "同步协议版本或必要特性不兼容，请更新设备。"})
             return
         write_message(stream, {"value": {"version": VERSION, "features": FEATURES}})

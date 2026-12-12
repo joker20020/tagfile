@@ -41,8 +41,13 @@ def register_integrations(command, registry, jobs, device_dir, require_workspace
             root = pick_external("directory", context)
             if root is None:
                 return None
-            service.accept(values["workspaceId"], values["deviceId"], root)
-            return activate(root, context)
+            accepted = service.accept(values["workspaceId"], values["deviceId"], root)
+            workspace = activate(root, context, rejoin_workspace=accepted["workspaceId"] if accepted["rejoin"] else None)
+            if accepted["rejoin"]:
+                jobs.submit(workspace["id"], "sync", lambda progress: service.sync(
+                    workspace["id"], values["deviceId"], progress=progress,
+                ))
+            return {**workspace, "rejoin": accepted["rejoin"]}
         raise ValueError("未知的设备操作")
 
     @command("sync.workspace", "workspace:edit", workspaceId=str, action=str, values=dict)

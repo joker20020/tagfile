@@ -4,12 +4,13 @@ import { bridge } from './bridge'
 
 interface Peer { deviceId: string; host: string; port: number }
 interface Device { deviceId: string; certificate: string; peers: Peer[] }
-interface Space { id: string; path: string; name: string; directory: string; available: boolean }
+interface Space { id: string; path: string; name: string; directory: string; available: boolean; rejoin?: boolean }
 interface Conflict { id: string; path?: string; candidates?: { id: string; value: unknown }[]; property?: string }
 interface SyncState {
   metadataReady: boolean
   contentReady: boolean
   pending: number
+  tombstones?: { pending: number; collected: number }
   entries: { id: string; path: string; contentState: string }[]
   conflicts: Conflict[]
 }
@@ -78,7 +79,10 @@ async function workspace(action: string, values: Record<string, unknown> = {}) {
 async function join(workspaceId: string) {
   await run(async () => {
     const chosen = await send<Space | null>('join', { workspaceId, deviceId: peer.value })
-    if (chosen) emit('joined', chosen)
+    if (chosen) {
+      if (chosen.rejoin) notice.value = '已切换到新目录，正在验证检查点并重新引导。'
+      emit('joined', chosen)
+    }
   })
 }
 
@@ -126,6 +130,7 @@ watch(() => props.workspaceId, () => run(refresh), { immediate: true })
         <button :disabled="busy || !peer" @click="run(async () => { remoteSpaces = await send<string[]>('spaces', { deviceId: peer }) })">查看可加入的空间</button>
         <button class="secondary" @click="run(async () => { await send('unpair', { deviceId: peer }); await refresh() })" :disabled="busy || !peer">解除配对</button>
       </div>
+      <p v-if="remoteSpaces.length">曾被撤权的空间需选择新的空目录，旧目录中的文件会保留。</p>
       <ul><li v-for="space in remoteSpaces" :key="space">{{ space }} <button @click="join(space)" :disabled="busy">选择本地文件夹加入</button></li></ul>
       <div v-if="workspaceId" class="toolbar">
         <button :disabled="busy || !peer" @click="workspace('share')">共享当前空间</button>
@@ -139,6 +144,9 @@ watch(() => props.workspaceId, () => run(refresh), { immediate: true })
         <button class="secondary" @click="workspace('policy', { directory, download: true })" :disabled="busy">当前目录下载内容</button>
       </div>
       <p>{{ status.metadataReady ? '已接收索引' : '索引待同步' }} · {{ status.contentReady ? '所选内容齐备' : '内容待下载' }} · 待处理 {{ status.pending }}</p>
+      <small v-if="status.tombstones && (status.tombstones.pending || status.tombstones.collected)">
+        删除记录 · 等待清理 {{ status.tombstones.pending }} · 已清理 {{ status.tombstones.collected }}
+      </small>
       <ul><li v-for="item in status.entries.filter(row => row.contentState === 'notDownloaded').slice(0, 100)" :key="item.id">
         {{ item.path }} <button class="secondary" @click="workspace('sync', { entryId: item.id })" :disabled="busy || !peer">下载</button>
       </li></ul>

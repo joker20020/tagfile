@@ -66,9 +66,13 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
         return app.command(command_name, permission=permission, scope="scope",
                            params={"scope": str, **params}, with_context=True)
 
-    def open_workspace(folder, context):
+    def open_workspace(folder, context, *, rejoin_workspace=None):
         with view_lock:
-            workspace = registry.open(folder)
+            context.check_cancelled()
+            if rejoin_workspace is not None:
+                jobs.cancel_workspace(rejoin_workspace)
+                watcher.forget(rejoin_workspace)
+            workspace = registry.open(folder, rejoin_workspace=rejoin_workspace)
             set_current(context, workspace.id)
             return workspace.view()
 

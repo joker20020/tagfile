@@ -1,9 +1,14 @@
 from hashlib import file_digest
 from pathlib import PurePosixPath
+from shutil import rmtree
+from uuid import uuid4
 
 from ..workspace.records import read_json, write_json
-from .checkpoints import Journal, schema_id, validate_path
+from .checkpoints import (
+    Journal, acknowledgement, dominates, issue_retirement, schema_id, validate_acknowledgement, validate_path,
+)
 from .conflicts import find_conflicts
+from .membership import active, uuid_string
 from .merge import merged_entries, row_from_registers
 from .transfer import BlockStore
 
@@ -36,7 +41,7 @@ def stat_identity(path):
 
 
 class Replica:
-    def __init__(self, directory, workspace_id, device, store, private_root):
+    def __init__(self, directory, workspace_id, device, store, private_root, membership=None):
         self.store = store
         self.workspace_id = workspace_id
         self.private_root = private_root
@@ -49,7 +54,9 @@ class Replica:
         self.local.setdefault("evicted", {})
         self.local.setdefault("holds", {})
         self.local.setdefault("releases", {})
-        self.journal = Journal(directory / "journal.json", workspace_id, device)
+        self.local.setdefault("tombstoneTimes", {})
+        self.local.setdefault("purged", [])
+        self.journal = Journal(directory / "journal.json", workspace_id, device, membership)
         self.blocks = BlockStore(directory / "blocks")
 
     def save(self):
@@ -57,23 +64,23 @@ class Replica:
         write_json(self.local_path, self.local)
 
     def project(self):
-        _, envelopes = self.journal.ready()
-        registers = merged_entries(envelope["value"] for envelope in envelopes)
+        registers = merged_entries(envelope["value"] for envelope in self.journal.live())
         entries = {id_: row_from_registers(id_, props) for id_, props in registers.items()
                    if {"path", "directory", "kind"} <= props.keys()}
         conflicts = find_conflicts(self.workspace_id, entries, registers)
         return entries, conflicts
 
     def _catalog(self):
-        _, envelopes = self.journal.ready()
         id_ = schema_id(self.workspace_id)
-        registers = merged_entries(envelope["value"] for envelope in envelopes if envelope["value"]["entryId"] == id_)
+        registers = merged_entries(envelope["value"] for envelope in self.journal.live()
+                                   if envelope["value"]["entryId"] == id_)
         return {key.removeprefix("catalog:"): register[0][1] for key, register in registers.get(id_, {}).items()}
 
     def capture(self):
         store = self.store
         internal = store._internal
         self._finish_evictions()
+        self.purge_retired()
         history = sorted((item for item in store._history(internal) if item["actor"] == store.actor),
                          key=lambda item: item["sequence"])
         for change in history:
@@ -113,6 +120,14 @@ class Replica:
                     continue
                 item = store._entry(path, all_metadata)
                 entry = item["id"]
+                if entry in self.journal.retirements:
+                    entry = str(uuid4())
+                    item["id"] = entry
+                    if item["kind"] == "link":
+                        descriptor = store.links._descriptor(path)
+                        write_json(path, {**descriptor, "entryId": entry})
+                    portable = {**item, "revision": max(item["revision"], 1)}
+                    write_json(internal / "entries" / f"{entry}.json", portable)
                 previous = current.get(entry, {})
                 prior = physical.get(entry, {})
                 found.add(entry)
@@ -177,17 +192,113 @@ class Replica:
         return list(missing)
 
     def authorizes_block(self, digest):
-        _, envelopes = self.journal.ready()
         return any(digest in (envelope["value"]["changes"].get("content") or {}).get("blocks", [])
-                   for envelope in envelopes)
+                   for envelope in self.journal.live()) or any(
+                       digest in hold["manifest"]["blocks"] for hold in self.local["holds"].values())
 
     def receive(self, envelope, membership):
-        path = envelope["value"]["changes"].get("path")
+        path = envelope["value"].get("changes", {}).get("path")
         if path is not None:
             validate_path(path)
             if (self.store.root / path).is_relative_to(self.private_root):
                 raise PermissionError("同步不能写入设备私有目录")
         self.journal.receive(envelope, membership)
+
+    def collect(self, membership, confirmations, retention, now):
+        entries, conflicts = self.project()
+        blocked = {conflict["entryId"] for conflict in conflicts}
+        blocked.update(hold["claim"]["entryId"] for hold in self.local["holds"].values())
+        live_paths = {row["path"] for id_, row in entries.items() if not row.get("deleted") or id_ in blocked}
+        records = {}
+        for envelope in self.journal.live():
+            records.setdefault(envelope["value"]["entryId"], []).append(envelope)
+        grants = membership["value"]
+        owner = grants["owner"]
+        members = {peer for peer in grants["members"] if active(membership, peer)}
+        proofs = {**confirmations, owner: acknowledgement(self.journal, membership)}
+        verified = {}
+        for peer in members & proofs.keys():
+            try:
+                validate_acknowledgement(proofs[peer], peer, membership)
+            except ValueError:
+                continue
+            verified[peer] = proofs[peer]
+        times = {}
+        for entry_id, entry in entries.items():
+            if not entry.get("deleted"):
+                continue
+            envelopes = records[entry_id]
+            frontier = {}
+            for envelope in envelopes:
+                record = envelope["value"]
+                dependencies = {**record["seen"], record["actor"]: record["sequence"]}
+                for actor, sequence in dependencies.items():
+                    frontier[actor] = max(frontier.get(actor, 0), sequence)
+            previous = self.local["tombstoneTimes"].get(entry_id, {})
+            first_seen = previous["at"] if previous.get("frontier") == frontier else now
+            times[entry_id] = {"at": first_seen, "frontier": frontier}
+            if (entry_id in blocked or now - first_seen < retention or len(envelopes) > 20_000
+                    or (entry["directory"] and any(path.startswith(entry["path"] + "/") for path in live_paths))
+                    or verified.keys() != members or any(
+                        not dominates(proof["value"]["frontier"], frontier) for proof in verified.values())):
+                continue
+            proof = issue_retirement(self.journal.device, entry_id, first_seen, now, retention, frontier, envelopes,
+                                     membership, verified)
+            self.journal.retire(proof, membership)
+            del times[entry_id]
+        if times != self.local["tombstoneTimes"] or set(self.journal.retirements) - set(self.local["purged"]):
+            self.local["tombstoneTimes"] = times
+            self.save()
+        self.purge_retired()
+
+    def purge_retired(self):
+        pending = set(self.journal.retirements) - set(self.local["purged"])
+        if not pending:
+            return
+        internal = self.store._internal
+        trash_dir = self._local_subdir(internal, "trash")
+        recovery_dir = self._local_subdir(internal, "sync-recovery")
+        archive = self._local_subdir(internal, "sync-retired-history")
+        snapshots = self._local_subdir(internal, "entries")
+        history = self._local_subdir(internal, "history")
+        for path in history.glob("*/*.json"):
+            if path.is_symlink() or path.parent.is_junction() or path.parent.is_symlink() or path.parent.is_mount():
+                continue
+            change = read_json(path)
+            if change["entry"]["id"] in pending:
+                archive.mkdir(parents=True, exist_ok=True)
+                path.replace(archive / f'{uuid_string(change["operationId"])}.json')
+        for id_ in sorted(pending):
+            previous = self.local["physical"].pop(id_, None)
+            if previous:
+                try:
+                    source = self._safe_target(previous["path"])
+                except (PermissionError, ValueError):
+                    source = None
+                if source is not None and source.exists() and not self.private_root.is_relative_to(source):
+                    recovered = recovery_dir / id_
+                    if recovered.exists():
+                        recovered = recovered.with_name(str(uuid4()))
+                    recovered.parent.mkdir(parents=True, exist_ok=True)
+                    source.rename(recovered)
+            trash = trash_dir / id_
+            if trash.is_symlink() or trash.is_junction() or trash.is_mount():
+                raise ValueError("墓碑回收区已被重新定向")
+            if trash.is_dir():
+                rmtree(trash)
+            else:
+                trash.unlink(missing_ok=True)
+            (snapshots / f"{id_}.json").unlink(missing_ok=True)
+            self.local["evicted"].pop(id_, None)
+            self.local["purged"].append(id_)
+        self.save()
+
+    @staticmethod
+    def _local_subdir(internal, basename):
+        path = internal / basename
+        if path.is_symlink() or path.is_junction() or path.is_mount():
+            raise ValueError("工作空间内部目录已被重新定向")
+        return path
 
     def _safe_target(self, relative):
         path = self.store._resolve(validate_path(relative))
@@ -356,6 +467,7 @@ class Replica:
         return result
 
     def apply(self, entry_id=None):
+        self.purge_retired()
         entries, conflicts = self.project()
         catalog = self.store.catalog.read()
         merged_catalog = {**catalog, **self._catalog()}
@@ -442,4 +554,6 @@ class Replica:
                 for candidate in conflict["candidates"]:
                     candidate["present"], candidate["value"] = candidate["value"]
         return {"workspaceId": self.workspace_id, "entries": rows, "conflicts": conflicts,
-                "contentReady": pending == 0, "metadataReady": self.local["metadataReady"], "pending": pending}
+                "contentReady": pending == 0, "metadataReady": self.local["metadataReady"], "pending": pending,
+                "tombstones": {"pending": sum(bool(entry.get("deleted")) for entry in entries.values()),
+                               "collected": len(self.journal.retirements)}}

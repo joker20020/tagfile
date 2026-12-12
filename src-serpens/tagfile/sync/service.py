@@ -1,31 +1,36 @@
 from base64 import b64decode, b64encode
+from hashlib import sha256
 from pathlib import Path
 import socket
-from threading import RLock, Thread
+from threading import Event, RLock, Thread
+from time import time
 from uuid import uuid4
 
 from cryptography.exceptions import InvalidSignature
 
 from ..workspace.records import read_json, write_json
 from .checkpoints import (
-    acknowledgement, checkpoint, observed, validate_acknowledgement, validate_path,
+    Journal, acknowledgement, checkpoint, dominates, observed, validate_acknowledgement, validate_path,
 )
 from .discovery import Announcer, PORT as DISCOVERY_PORT, discover
 from .identity import Identity, fingerprint, public_key, verify
-from .membership import active, issue, uuid_string, validate
+from .membership import active, issue, uuid_string, validate, writer_state
 from .protocol import PeerServer, VERSION, call, connect
 from .replica import Replica
 from .transfer import validate_digest
 
 
 class SyncService:
-    def __init__(self, device_dir, lookup_store):
+    def __init__(self, device_dir, lookup_store, *, tombstone_retention=30 * 24 * 60 * 60):
         self.directory = Path(device_dir).resolve() / "sync"
         self.lookup_store = lookup_store
+        self.tombstone_retention = tombstone_retention
         self._lock = RLock()
         self._device = None
         self._server = None
         self._announcer = None
+        self._maintenance_stop = None
+        self._bootstrap_offers = {}
         self._connections = {}
 
     @property
@@ -104,6 +109,8 @@ class SyncService:
             if self._server is None:
                 self._server = PeerServer((host, port), self)
                 Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+                self._maintenance_stop = Event()
+                Thread(target=self._maintenance, args=(self._maintenance_stop,), daemon=True).start()
             host, port = self._server.server_address
             return {"host": host, "port": port}
 
@@ -125,6 +132,9 @@ class SyncService:
             announcer = self._announcer
             self._server = None
             self._announcer = None
+            if self._maintenance_stop is not None:
+                self._maintenance_stop.set()
+                self._maintenance_stop = None
             for peer in list(self._connections):
                 self._disconnect(peer)
         if announcer is not None:
@@ -146,7 +156,88 @@ class SyncService:
         write_json(self._space_dir(workspace_id) / "membership.json", document)
 
     def _replica(self, workspace_id, store):
-        return Replica(self._space_dir(workspace_id), workspace_id, self.device, store, self.directory.parent)
+        try:
+            document = self._membership(workspace_id)
+        except PermissionError:
+            document = None
+        return Replica(self._space_dir(workspace_id), workspace_id, self.device, store, self.directory.parent, document)
+
+    def _bootstrap_epoch(self, document):
+        return writer_state(document["value"])["bootstrap"].get(self.device.device_id, 0)
+
+    def _bootstrap_path(self, workspace_id):
+        return self._space_dir(workspace_id) / "bootstrap.json"
+
+    def _receipt_path(self, workspace_id, device_id):
+        return self._space_dir(workspace_id) / "bootstraps" / f"{validate_digest(device_id)}.json"
+
+    @staticmethod
+    def _validate_receipt(receipt, workspace_id, device_id, document):
+        value = receipt["value"]
+        grants = document["value"]
+        writers = writer_state(grants)
+        epoch = writers["bootstrap"].get(device_id)
+        if (not epoch or not active(document, device_id) or value["workspaceId"] != workspace_id
+                or value["deviceId"] != device_id or value["epoch"] != epoch
+                or value["actor"] != writers["actors"][device_id]):
+            raise ValueError("重新引导回执与当前授权不匹配")
+        validate_digest(value["checkpoint"])
+        try:
+            verify(grants["members"][grants["owner"]], value, receipt["signature"])
+        except InvalidSignature as error:
+            raise ValueError("重新引导回执签名无效") from error
+
+    def _receipt(self, workspace_id, device_id, document):
+        path = self._receipt_path(workspace_id, device_id)
+        if not path.exists():
+            return None
+        receipt = read_json(path)
+        try:
+            self._validate_receipt(receipt, workspace_id, device_id, document)
+        except ValueError:
+            return None
+        return receipt
+
+    def _complete_bootstrap(self, workspace_id, peer, confirmation, document):
+        grants = document["value"]
+        writers = writer_state(grants)
+        epoch = writers["bootstrap"].get(peer)
+        if not epoch or self.device.device_id != grants["owner"]:
+            return None
+        current = self._receipt(workspace_id, peer, document)
+        if current is not None:
+            return current
+        with self._lock:
+            offer = self._bootstrap_offers.get((workspace_id, peer))
+            value = confirmation["value"]
+            if (offer is None or offer["epoch"] != epoch or value.get("bootstrapToken") != offer["token"]
+                    or not dominates(value["frontier"], offer["frontier"])):
+                raise PermissionError("对端需要先完成签发设备的检查点重新引导")
+            proof = {"workspaceId": workspace_id, "deviceId": peer, "epoch": epoch,
+                     "actor": writers["actors"][peer], "checkpoint": offer["digest"]}
+            receipt = {"value": proof, "signature": self.device.sign(proof)}
+            write_json(self._receipt_path(workspace_id, peer), receipt)
+            del self._bootstrap_offers[(workspace_id, peer)]
+            return receipt
+
+    def _approved_bootstrap(self, workspace_id, store, document, device_id, epoch):
+        path = self._bootstrap_path(workspace_id)
+        approved = read_json(path) if path.exists() else {}
+        if device_id != document["value"]["owner"] or approved != {"epoch": epoch, "root": str(store.root)}:
+            raise PermissionError("请向空间签发设备重新加入，并绑定新的空目录")
+        internal = store._internal
+        if (any(item != internal for item in store.root.iterdir())
+                or any(item.name != "workspace.json" for item in internal.iterdir())):
+            raise ValueError("重新加入所选目录已包含文件，请使用空目录")
+
+    @staticmethod
+    def _check_bootstrap_root(replica, epoch, *, writable=False):
+        if writable and (replica.local.get("bootstrap", 0) < epoch or replica.local.get("bootstrapPending", False)):
+            raise PermissionError("工作空间需要从签发设备重新引导")
+        if epoch and replica.local.get("bootstrap", 0) >= epoch:
+            root = replica.local.get("bootstrapRoot")
+            if not root or Path(root) != replica.store.root:
+                raise PermissionError("同步仅限重新引导时绑定的新目录，旧目录的文件保留在原处")
 
     def _confirmations(self, workspace_id):
         path = self._space_dir(workspace_id) / "confirmations.json"
@@ -163,23 +254,65 @@ class SyncService:
         confirmations[device_id] = envelope
         write_json(self._space_dir(workspace_id) / "confirmations.json", confirmations)
 
+    def _collect(self, replica, document):
+        if document["value"]["owner"] == self.device.device_id:
+            replica.collect(document, self._confirmations(replica.workspace_id), self.tombstone_retention, int(time()))
+
+    def _maintenance(self, stopping):
+        while not stopping.wait(60):
+            for path in (self.directory / "spaces").glob("*/membership.json"):
+                if stopping.is_set():
+                    return
+                workspace_id = path.parent.name
+                try:
+                    store = self.lookup_store(workspace_id)
+                    with store._lock:
+                        document = self._membership(workspace_id)
+                        if document["value"]["owner"] != self.device.device_id:
+                            continue
+                        replica = self._replica(workspace_id, store)
+                        if replica.local["tombstoneTimes"] or set(replica.journal.retirements) - set(replica.local["purged"]):
+                            replica.capture()
+                            self._collect(replica, document)
+                except (KeyError, OSError, ValueError):
+                    continue
+
     def share(self, workspace_id, device_id):
         store = self.lookup_store(workspace_id)
         store._internal
-        with self._lock:
+        with store._lock, self._lock:
             peer = self._peer(device_id)
             try:
-                current = self._membership(workspace_id)["value"]
+                membership = self._membership(workspace_id)
+                current = membership["value"]
             except PermissionError:
+                membership = None
                 current = {"owner": self.device.device_id, "version": 0, "members": self.identity_members(), "revoked": {}}
             if current["owner"] != self.device.device_id:
                 raise PermissionError("只有空间签发者可以授权")
+            if device_id in current["members"] and device_id not in current["revoked"]:
+                return {"workspaceId": workspace_id, "deviceId": device_id, "shared": True}
+            if membership is not None:
+                replica = self._replica(workspace_id, store)
+                replica.capture()
+                self._collect(replica, membership)
             members = {**current["members"], device_id: peer["certificate"]}
             revoked = current["revoked"].copy()
+            writers = {key: value.copy() for key, value in writer_state(current).items()}
+            version = current["version"] + 1
+            actor = device_id
+            rejoin = device_id in revoked
+            if rejoin:
+                actor = sha256(f"{workspace_id}/{device_id}/{version}".encode()).hexdigest()
+                writers["bootstrap"][device_id] = version
+            if len(writers["writers"]) >= 128:
+                raise ValueError("工作空间已达到历史作者数量上限")
+            writers["actors"][device_id] = actor
+            writers["writers"][actor] = device_id
             revoked.pop(device_id, None)
-            document = issue(self.device, workspace_id, current["version"] + 1, members, revoked)
+            document = issue(self.device, workspace_id, version, members, revoked, writers)
             self._save_membership(workspace_id, document)
-            return {"workspaceId": workspace_id, "deviceId": device_id, "shared": True}
+            return {"workspaceId": workspace_id, "deviceId": device_id, "shared": True, "rejoin": rejoin}
 
     def identity_members(self):
         return {self.device.device_id: self.device.certificate}
@@ -192,10 +325,17 @@ class SyncService:
                 raise PermissionError("只有空间签发者可以撤销其他设备")
             if device_id not in current["members"]:
                 raise ValueError("设备尚未获得此工作空间授权")
+            if device_id in current["revoked"]:
+                return {"workspaceId": workspace_id, "deviceId": device_id, "shared": False}
             frontier, _ = self._replica(workspace_id, store).journal.ready()
-            revoked = {**current["revoked"], device_id: frontier.get(device_id, 0)}
-            document = issue(self.device, workspace_id, current["version"] + 1, current["members"], revoked)
+            writers = {key: value.copy() for key, value in writer_state(current).items()}
+            actor = writers["actors"][device_id]
+            cutoff = frontier.get(actor, 0)
+            revoked = {**current["revoked"], device_id: cutoff}
+            writers["sealed"][actor] = cutoff
+            document = issue(self.device, workspace_id, current["version"] + 1, current["members"], revoked, writers)
             self._save_membership(workspace_id, document)
+            self._bootstrap_offers.pop((workspace_id, device_id), None)
             self._disconnect(device_id)
             return {"workspaceId": workspace_id, "deviceId": device_id, "shared": False}
 
@@ -245,12 +385,28 @@ class SyncService:
         if internal.is_symlink() or internal.is_junction():
             raise ValueError("工作空间内部目录已被重定向")
         manifest = internal / "workspace.json"
+        document = self._membership(workspace_id)
+        epoch = self._bootstrap_epoch(document)
+        approval = self._bootstrap_path(workspace_id)
+        try:
+            attached = self.lookup_store(workspace_id)
+        except KeyError:
+            attached = None
+        rejoin = epoch > 0 and (attached is None or self._replica(workspace_id, attached).local.get("bootstrap", 0) < epoch)
+        if rejoin:
+            if device_id != document["value"]["owner"]:
+                raise PermissionError("只有空间签发设备可以重新引导")
+            approved = read_json(approval) if approval.exists() else {}
+            retry = approved == {"epoch": epoch, "root": str(root)}
+            if any(item != internal or not retry for item in root.iterdir()):
+                raise ValueError("重新加入请选择新的空目录。旧目录的文件会保留在原处。")
+            write_json(approval, {"epoch": epoch, "root": str(root)})
         if manifest.exists():
             if read_json(manifest).get("id") != workspace_id:
                 raise ValueError("目录已经属于另一个工作空间")
         else:
             write_json(manifest, {"id": workspace_id, "version": 1})
-        return {"workspaceId": workspace_id}
+        return {"workspaceId": workspace_id, "rejoin": rejoin}
 
     def _authorize(self, workspace_id, peer):
         with self._lock:
@@ -283,16 +439,48 @@ class SyncService:
         with store._lock:
             document = self._authorize(workspace_id, peer)
             replica = self._replica(workspace_id, store)
+            epoch = self._bootstrap_epoch(document)
+            self._check_bootstrap_root(replica, epoch)
+            if (replica.local.get("bootstrap", 0) < epoch
+                    or replica.local.get("bootstrapPending", False)):
+                raise PermissionError("工作空间需要从签发设备重新引导")
+            peer_epoch = writer_state(document["value"])["bootstrap"].get(peer)
+            if operation == "bootstrapReceipt":
+                receipt = request["receipt"]
+                self._validate_receipt(receipt, workspace_id, peer, document)
+                write_json(self._receipt_path(workspace_id, peer), receipt)
+                return True
+            if (operation in {"offer", "offerRetirement", "put", "retain", "release"}
+                    and peer_epoch and self._receipt(workspace_id, peer, document) is None):
+                raise PermissionError("对端尚未完成空间签发者要求的重新引导")
             if operation == "begin":
                 replica.capture()
+                self._collect(replica, document)
                 frontier, records = replica.journal.ready()
                 summary = checkpoint(frontier, records)
-                return {"checkpoint": summary, "signature": self.device.sign(summary)}
+                statement = {"workspaceId": workspace_id, "membershipVersion": document["value"]["version"],
+                             "checkpoint": summary, "retirements": sorted(replica.journal.retirements)}
+                if (peer_epoch and document["value"]["owner"] == self.device.device_id
+                        and self._receipt(workspace_id, peer, document) is None):
+                    token = str(uuid4())
+                    with self._lock:
+                        self._bootstrap_offers[(workspace_id, peer)] = {"epoch": peer_epoch, "token": token, **summary}
+                    statement["bootstrapToken"] = token
+                return {"value": statement, "signature": self.device.sign(statement)}
+            if operation == "retirement":
+                return replica.journal.retirements[uuid_string(request["entryId"])]
+            if operation == "offerRetirement":
+                replica.journal.retire(request["proof"], document)
+                replica.journal.save()
+                return True
             if operation == "record":
                 actor = validate_digest(request["actor"])
                 sequence = request["sequence"]
                 if type(sequence) is not int or sequence <= 0:
                     raise ValueError("操作序号无效")
+                frontier, _ = replica.journal.ready()
+                if sequence > frontier.get(actor, 0):
+                    raise PermissionError("变更记录未被已验证检查点接纳")
                 return replica.journal.dots[(actor, sequence)]
             if operation == "offer":
                 replica.receive(request["envelope"], document)
@@ -318,8 +506,12 @@ class SyncService:
                 replica.apply()
                 return acknowledgement(replica.journal, document)
             if operation == "ack":
-                self._confirm(workspace_id, peer, request["confirmation"], document)
-                return True
+                confirmation = request["confirmation"]
+                validate_acknowledgement(confirmation, peer, document)
+                receipt = self._complete_bootstrap(workspace_id, peer, confirmation, document)
+                self._confirm(workspace_id, peer, confirmation, document)
+                self._collect(replica, document)
+                return {"retirements": sorted(replica.journal.retirements), "bootstrapReceipt": receipt}
             if operation == "retain":
                 claim = {
                     "workspaceId": workspace_id, "requester": peer, "holder": self.device.device_id,
@@ -373,6 +565,7 @@ class SyncService:
         result = {"workspaceId": workspace_id, "entryId": entry_id, "evicted": True}
         with store._lock:
             replica = self._replica(workspace_id, store)
+            self._check_bootstrap_root(replica, self._bootstrap_epoch(self._membership(workspace_id)), writable=True)
             replica.capture()
             prior = replica.local["evicted"].get(entry_id)
             if prior is not None and entry_id not in replica.local["physical"]:
@@ -410,6 +603,12 @@ class SyncService:
         store = self.lookup_store(workspace_id)
         with store._lock:
             replica = self._replica(workspace_id, store)
+            try:
+                document = self._membership(workspace_id)
+            except PermissionError:
+                pass
+            else:
+                self._check_bootstrap_root(replica, self._bootstrap_epoch(document), writable=True)
             replica.capture()
             _, conflicts = replica.project()
             conflict = next((item for item in conflicts if item["id"] == conflict_id), None)
@@ -428,6 +627,7 @@ class SyncService:
         if entry_id is not None:
             uuid_string(entry_id)
         received = sent = count = 0
+        bootstrapped = False
         with connect(self.device, peer) as stream:
             shared = self._receive_memberships(device_id, call(stream, "spaces"))
             if workspace_id not in shared:
@@ -440,14 +640,48 @@ class SyncService:
 
             with store._lock:
                 replica = self._replica(workspace_id, store)
-                replica.capture()
+                document = self._authorize(workspace_id, device_id)
+                epoch = self._bootstrap_epoch(document)
+                self._check_bootstrap_root(replica, epoch)
+                needs_checkpoint = replica.local.get("bootstrap", 0) < epoch
+                bootstrapped = needs_checkpoint or replica.local.get("bootstrapPending", False)
+                if needs_checkpoint:
+                    self._approved_bootstrap(workspace_id, store, document, device_id, epoch)
+                    replica.journal = Journal(replica.journal.path, workspace_id, self.device, document, empty=True)
+                elif bootstrapped:
+                    if device_id != document["value"]["owner"]:
+                        raise PermissionError("请继续从空间签发设备重新引导")
+                else:
+                    replica.capture()
                 local_frontier, local_records = replica.journal.ready()
+            if epoch and not bootstrapped:
+                receipt = self._receipt(workspace_id, self.device.device_id, document)
+                if receipt is None:
+                    raise PermissionError("工作空间缺少完整的重新引导回执")
+                request("bootstrapReceipt", receipt=receipt)
             response = request("begin")
-            summary = response["checkpoint"]
+            statement = response["value"]
+            summary = statement["checkpoint"]
             try:
-                verify(peer["certificate"], summary, response["signature"])
+                verify(peer["certificate"], statement, response["signature"])
             except InvalidSignature as error:
                 raise ValueError("同步检查点签名无效") from error
+            if statement["workspaceId"] != workspace_id or statement["membershipVersion"] != document["value"]["version"]:
+                raise ValueError("同步检查点的工作空间或成员版本不匹配")
+            remote_retirements = statement["retirements"]
+            if not isinstance(remote_retirements, list) or len(remote_retirements) > 100_000:
+                raise ValueError("同步墓碑检查点超出收取上限")
+            for id_ in set(remote_retirements) - replica.journal.retirements.keys():
+                proof = request("retirement", entryId=uuid_string(id_))
+                if proof["value"]["entryId"] != id_:
+                    raise ValueError("墓碑清理证明的条目不匹配")
+                if needs_checkpoint:
+                    replica.journal.retire(proof, document)
+                else:
+                    with store._lock:
+                        replica = self._replica(workspace_id, store)
+                        replica.journal.retire(proof, document)
+                        replica.journal.save()
             frontier = summary["frontier"]
             if not isinstance(frontier, dict) or len(frontier) > 128:
                 raise ValueError("同步检查点无效")
@@ -459,17 +693,32 @@ class SyncService:
                     raise ValueError("同步检查点无效")
                 for index in range(local_frontier.get(actor, 0) + 1, sequence + 1):
                     envelope = request("record", actor=actor, sequence=index)
-                    with store._lock:
-                        replica = self._replica(workspace_id, store)
-                        replica.receive(envelope, self._membership(workspace_id))
-                        replica.journal.save()
+                    if needs_checkpoint:
+                        replica.receive(envelope, document)
+                    else:
+                        with store._lock:
+                            replica = self._replica(workspace_id, store)
+                            replica.receive(envelope, self._membership(workspace_id))
+                            replica.journal.save()
                     count += 1
             with store._lock:
-                replica = self._replica(workspace_id, store)
-                _, records = replica.journal.ready()
-                if checkpoint(frontier, records) != summary:
+                if not needs_checkpoint:
+                    replica = self._replica(workspace_id, store)
+                actual_frontier, records = replica.journal.ready()
+                if not dominates(actual_frontier, frontier) or checkpoint(frontier, records) != summary:
                     raise ValueError("同步检查点不完整或与本机已接收记录不一致")
+                if needs_checkpoint:
+                    if document != self._authorize(workspace_id, device_id):
+                        raise PermissionError("检查点准备期间空间授权发生变更")
+                    self._approved_bootstrap(workspace_id, store, document, device_id, epoch)
+                    replica.local.update(physical={}, copies={}, evicted={}, releases={}, metadataReady=False,
+                                         purged=[], tombstoneTimes={}, bootstrap=epoch, bootstrapPending=True,
+                                         bootstrapRoot=str(store.root))
+                    replica.save()
                 missing = replica.needed(entry_id)
+                new_retirements = [proof for key, proof in replica.journal.retirements.items() if key not in remote_retirements]
+            for proof in new_retirements:
+                request("offerRetirement", proof=proof)
             for envelope in local_records:
                 if not observed(envelope["value"], frontier):
                     request("offer", envelope=envelope)
@@ -480,7 +729,7 @@ class SyncService:
                 block = b64decode(encoded, validate=True)
                 replica.blocks.put(digest, block)
                 received += len(block)
-            while batch := request("needed"):
+            while not bootstrapped and (batch := request("needed")):
                 advanced = False
                 for digest in batch:
                     try:
@@ -499,9 +748,30 @@ class SyncService:
                 self._confirm(workspace_id, device_id, confirmation, document)
                 replica.apply(entry_id)
                 status = replica.report()
-                local_confirmation = acknowledgement(replica.journal, document)
+                token = statement.get("bootstrapToken") if bootstrapped else None
+                local_confirmation = acknowledgement(replica.journal, document, token)
                 releases = [lease_id for lease_id, holder in replica.local["releases"].items() if holder == device_id]
-            request("ack", confirmation=local_confirmation)
+            ack = request("ack", confirmation=local_confirmation)
+            if bootstrapped:
+                receipt = ack["bootstrapReceipt"]
+                if receipt is None:
+                    raise PermissionError("空间签发设备未确认重新引导")
+                self._validate_receipt(receipt, workspace_id, self.device.device_id, document)
+                with store._lock:
+                    write_json(self._receipt_path(workspace_id, self.device.device_id), receipt)
+                    replica = self._replica(workspace_id, store)
+                    replica.local["bootstrapPending"] = False
+                    replica.save()
+            collected = ack["retirements"]
+            for id_ in set(collected) - replica.journal.retirements.keys():
+                proof = request("retirement", entryId=uuid_string(id_))
+                if proof["value"]["entryId"] != id_:
+                    raise ValueError("墓碑清理证明的条目不匹配")
+                with store._lock:
+                    replica = self._replica(workspace_id, store)
+                    replica.journal.retire(proof, document)
+                    replica.journal.save()
+                    replica.purge_retired()
             for lease_id in releases:
                 request("release", leaseId=lease_id)
                 with store._lock:
@@ -511,4 +781,4 @@ class SyncService:
         return {"workspaceId": workspace_id, "version": VERSION, "receivedBytes": received,
                 "sentBytes": sent, "receivedRecords": count,
                 "contentReady": status["contentReady"], "metadataReady": status["metadataReady"],
-                "pending": status["pending"], "conflicts": status["conflicts"]}
+                "pending": status["pending"], "conflicts": status["conflicts"], "bootstrapped": bootstrapped}
