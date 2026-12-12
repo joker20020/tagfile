@@ -3,8 +3,13 @@ import os
 from pathlib import Path, PurePosixPath
 import sqlite3
 from threading import RLock
-from uuid import UUID, uuid5
+from uuid import UUID, uuid4, uuid5
 
+from ..catalog.compat import Sidecar, filename_tags, tagged_name, transfer_sidecar
+from ..catalog.schema import Catalog
+from ..catalog.search import matches
+from .files import FileManager
+from .links import Links
 from .records import read_json, write_json
 
 
@@ -17,6 +22,12 @@ class WorkspaceStore:
         self.actor = actor
         self.index_path = index_path
         self._lock = RLock()
+        self.files = FileManager(self)
+        self.links = Links(self)
+
+    @property
+    def catalog(self):
+        return Catalog(self._internal)
 
     @property
     def _internal(self) -> Path:
@@ -62,15 +73,51 @@ class WorkspaceStore:
 
     def _entry(self, path: Path, metadata: dict[str, dict]) -> dict:
         relative = path.relative_to(self.root).as_posix()
+        stat = path.stat()
+        filesystem_id = f"{stat.st_dev}:{stat.st_ino}" if stat.st_ino else None
         identity = str(uuid5(UUID(self.workspace_id), relative))
-        item = metadata.get(identity, {})
+        item = next((row for row in metadata.values() if row["path"] == relative and not row.get("deleted")), {})
+        if not item and filesystem_id and stat.st_nlink <= 1:
+            candidates = [row for row in metadata.values() if row.get("filesystemId") == filesystem_id
+                          and not row.get("deleted") and not (self.root / row["path"]).exists()]
+            if len(candidates) == 1:
+                item = candidates[0]
+        directory = path.is_dir()
+        kind = "entry"
+        if not directory and path.suffix.casefold() == ".taglink":
+            try:
+                identity = str(UUID(self.links._descriptor(path)["entryId"]))
+                kind = "link"
+            except (KeyError, ValueError):
+                pass
+        if not item and identity in metadata:
+            identity = str(uuid5(UUID(identity), filesystem_id or relative))
+        settings = self.catalog.format_for(relative)
+        _, embedded = filename_tags(path.name, delimiter=settings["delimiter"], prefix=settings["prefix"])
+        sidecar = Sidecar(path)
+        description = ""
+        try:
+            alternate = sidecar.tags() if kind != "link" else []
+            description = sidecar.read().get("description", "") if kind != "link" else ""
+        except ValueError:
+            alternate = []
+        external_tags = list(dict.fromkeys([*embedded, *alternate]))
+        known = set(item.get("externalTags", []))
+        if "externalTags" in item:
+            tags = [tag for tag in item["tags"] if tag not in known or tag in external_tags]
+            tags.extend(tag for tag in external_tags if tag not in known)
+        else:
+            tags = [*item.get("tags", []), *external_tags]
         return {
-            "id": identity, "name": path.name, "path": relative, "directory": path.is_dir(),
-            "revision": item.get("revision", 0), "tags": item.get("tags", []),
-            "fields": item.get("fields", {}),
+            "id": item.get("id", identity), "name": path.name, "path": relative, "directory": directory,
+            "revision": item.get("revision", 0), "tags": list(dict.fromkeys(tags)),
+            "fields": self.catalog.display_fields(item.get("fields", {})), "kind": kind, "filesystemId": filesystem_id,
+            "sources": {key: value.copy() for key, value in item.get("sources", {}).items()},
+            "externalTags": external_tags, "description": description if isinstance(description, str) else "",
         }
 
-    def list_entries(self, directory: str, offset: int, limit: int, query: str = "") -> dict:
+    def list_entries(self, directory: str, offset: int, limit: int, query: str = "", *, recursive=False,
+                     virtual=()) -> dict:
         if offset < 0 or not 1 <= limit <= 256:
             raise ValueError("页大小必须在 1 到 256 之间。")
         with self._lock:
@@ -85,23 +132,39 @@ class WorkspaceStore:
                     if path.name.casefold() in {".tagfile", ".ts"} or path.is_symlink() or path.is_junction():
                         continue
                     row = self._entry(path, metadata)
-                    if term and row["directory"]:
+                    if (term or recursive) and row["directory"]:
                         pending.append(path)
-                    if not term or any(term in value.casefold() for value in (
-                        row["path"], *row["tags"], *row["fields"].values(),
-                    )):
+                    if not term or matches(row, query):
                         rows.append(row)
+            observed = {row["path"] for row in rows}
+            for row in virtual:
+                relative = PurePosixPath(row["path"])
+                scope = PurePosixPath(directory)
+                inside = relative.is_relative_to(scope) if term or recursive else relative.parent == scope
+                if row["path"] not in observed and inside and (not term or matches(row, query)):
+                    rows.append(row)
             rows.sort(key=lambda item: (not item["directory"], item["path"].casefold(), item["path"]))
             page = rows[offset:offset + limit]
+            folder = self._entry(current, metadata) if current != self.root else None
             with closing(self._connect()) as index, index:
                 index.executemany(
                     "INSERT OR REPLACE INTO files VALUES (?, ?)",
-                    [(item["id"], item["path"]) for item in page],
+                    [(item["id"], item["path"]) for item in page + ([folder] if folder else [])],
                 )
             return {
-                "entries": page, "total": len(rows),
+                "entries": page, "total": len(rows), "directoryId": folder["id"] if folder else "",
                 "nextOffset": offset + limit if offset + limit < len(rows) else None,
             }
+
+    def rescan(self, progress):
+        with self._lock:
+            offset, total = 0, 0
+            while offset is not None:
+                page = self.list_entries("", offset, 256, recursive=True)
+                progress(min(offset + 256, page["total"]), page["total"])
+                total = page["total"]
+                offset = page["nextOffset"]
+            return {"entries": total}
 
     def entry_path(self, entry_id: str) -> Path:
         with self._lock:
@@ -121,24 +184,109 @@ class WorkspaceStore:
         with path.open("rb") as stream:
             return stream.read(8192).decode("utf-8-sig", errors="replace")
 
-    def tag(self, entry_id: str, value: str, operation_id: str, expected: int, *, remove=False) -> dict:
+    def tag(self, entry_id: str, value: str, operation_id: str, expected: int, *, remove=False, source=None) -> dict:
         value = value.strip()
         if not value or len(value) > 128:
             raise ValueError("标签应包含 1 到 128 个字符。")
-        return self._commit(entry_id, operation_id, expected, {"tag": value, "remove": remove})
+        return self._commit(entry_id, operation_id, expected, {"tag": value, "remove": remove}, source=source)
 
-    def field(self, entry_id: str, name: str, value: str, operation_id: str, expected: int) -> dict:
+    def tags(self, entry_id, values, operation_id, expected, *, remove=False):
+        values = [value.strip() for value in values if value.strip()]
+        if not values or any(len(value) > 128 for value in values):
+            raise ValueError("标签应包含 1 到 128 个字符。")
+        return self._commit(entry_id, operation_id, expected, {"tags": values, "remove": remove})
+
+    def field(self, entry_id: str, name: str, value, operation_id: str, expected: int, *, source=None) -> dict:
         name = name.strip()
-        if not name or len(name) > 128 or len(value) > 4096:
+        if not name or len(name) > 128:
             raise ValueError("字段名称或值超出长度限制。")
-        return self._commit(entry_id, operation_id, expected, {"field": name, "value": value})
+        name = self.catalog.validate_field(name, value)
+        return self._commit(entry_id, operation_id, expected, {"field": name, "value": value}, source=source)
 
-    def _commit(self, entry_id: str, operation_id: str, expected: int, change: dict) -> dict:
+    def remember(self, identity, path):
+        with closing(self._connect()) as index, index:
+            index.execute("INSERT OR REPLACE INTO files VALUES (?, ?)", (identity, path))
+
+    def observe(self, path):
+        row = self._entry(path, self._metadata(self._internal))
+        self.remember(row["id"], row["path"])
+        return row
+
+    def record(self, entry, request, operation_id, before=None):
+        operation_id = str(UUID(operation_id))
+        with self._lock:
+            internal = self._internal
+            history = self._history(internal)
+            for previous in history:
+                if previous["operationId"] == operation_id:
+                    if previous["request"] != request:
+                        raise ValueError("操作 ID 已用于其他变更。")
+                    return previous["entry"]
+            entry = {**entry, "revision": entry["revision"] + 1}
+            sequence = max((item["sequence"] for item in history if item["actor"] == self.actor), default=0) + 1
+            record = {
+                "actor": self.actor, "sequence": sequence, "workspaceId": self.workspace_id,
+                "operationId": operation_id, "request": request, "before": before, "entry": entry,
+            }
+            write_json(internal / "history" / self.actor / f"{sequence:020}.json", record)
+            write_json(internal / "entries" / f"{entry['id']}.json", entry)
+            return entry
+
+    def relocate_children(self, source, destination, *, copying):
+        for row in self._metadata(self._internal).values():
+            if row.get("deleted") or not row["path"].startswith(source + "/"):
+                continue
+            new_path = destination + row["path"][len(source):]
+            identity = str(uuid4()) if copying else row["id"]
+            self.record({**row, "id": identity, "path": new_path}, {"parentRelocation": source}, str(uuid4()), None if copying else row)
+            self.remember(identity, new_path)
+
+    def undo(self, entry_id, old_id, operation_id, expected):
+        with self._lock:
+            original = next(row for row in self._history(self._internal) if row["operationId"] == old_id)
+            path = self.entry_path(entry_id)
+            entry = self._entry(path, self._metadata(self._internal))
+            if original["entry"]["id"] != entry_id or entry["revision"] != expected:
+                raise ValueError("条目已被修改，无法直接撤销")
+            before = original["before"]
+            request = original["request"]
+            if "source" in request:
+                change = request["change"]
+                group = "tags" if "tag" in change else "fields"
+                key = change.get("tag", change.get("field"))
+                sources = entry["sources"].get(group, {}).copy()
+                if sources.get(key) != request["source"]:
+                    raise ValueError("该属性已被修改，无法撤销模型结果")
+                sources.pop(key)
+                previous_source = before.get("sources", {}).get(group, {}).get(key)
+                if previous_source:
+                    sources[key] = previous_source
+                result = {**entry, "sources": {**entry["sources"], group: sources}}
+                if group == "tags":
+                    result["tags"] = [tag for tag in entry["tags"] if tag != key or tag in before["tags"]]
+                else:
+                    result["fields"] = entry["fields"].copy()
+                    if key in before["fields"]:
+                        result["fields"][key] = before["fields"][key]
+                    else:
+                        result["fields"].pop(key, None)
+            else:
+                if expected != original["entry"]["revision"] or before is None:
+                    raise ValueError("条目已被修改，无法直接撤销")
+                result = {**entry, "fields": before["fields"], "tags": before["tags"],
+                          "sources": before.get("sources", {})}
+            if result["tags"] != entry["tags"]:
+                self._project_tags(path, result)
+            return self.record(result, {"undo": old_id}, operation_id, entry)
+
+    def _commit(self, entry_id: str, operation_id: str, expected: int, change: dict, *, source=None) -> dict:
         operation_id = str(UUID(operation_id))
         with self._lock:
             internal = self._internal
             history = self._history(internal)
             request = {"entryId": entry_id, "expectedRevision": expected, "change": change}
+            if source is not None:
+                request["source"] = source
             for record in history:
                 if record["operationId"] == operation_id:
                     if record["request"] != request:
@@ -146,29 +294,69 @@ class WorkspaceStore:
                     return record["entry"]
             path = self.entry_path(entry_id)
             entry = self._entry(path, self._metadata(internal))
+            before = {**entry, "fields": entry["fields"].copy(), "tags": entry["tags"][:],
+                      "sources": {key: value.copy() for key, value in entry["sources"].items()}}
             if entry["revision"] != expected:
                 raise ValueError("条目已被修改，请刷新后重试。")
-            if "tag" in change:
+            if change.get("clear"):
+                entry["tags"] = []
+                entry["sources"].pop("tags", None)
+                self._project_tags(path, entry)
+            elif "tag" in change or "tags" in change:
                 tags = dict.fromkeys(entry["tags"])
-                if change["remove"]:
-                    tags.pop(change["tag"], None)
-                else:
-                    tags[change["tag"]] = None
+                sources = entry["sources"].setdefault("tags", {})
+                for label in change.get("tags", [change.get("tag")]):
+                    if change["remove"]:
+                        tags.pop(label, None)
+                    else:
+                        tags[label] = None
+                    if source is None or change["remove"]:
+                        sources.pop(label, None)
+                    else:
+                        sources[label] = source
                 entry["tags"] = list(tags)
+                self._project_tags(path, entry)
             else:
                 entry["fields"][change["field"]] = change["value"]
-            entry["revision"] += 1
-            sequence = max((item["sequence"] for item in history if item["actor"] == self.actor), default=0) + 1
-            record = {
-                "actor": self.actor, "sequence": sequence, "workspaceId": self.workspace_id,
-                "operationId": operation_id, "request": request, "entry": entry,
-            }
-            write_json(internal / "history" / self.actor / f"{sequence:020}.json", record)
-            write_json(internal / "entries" / f"{entry_id}.json", entry)
-            return entry
+                sources = entry["sources"].setdefault("fields", {})
+                if source is None:
+                    sources.pop(change["field"], None)
+                else:
+                    sources[change["field"]] = source
+            committed = self.record(entry, request, operation_id, before)
+            if "tag" in change or "tags" in change:
+                self.catalog.collect(committed["tags"])
+            return committed
+
+    def _project_tags(self, path, entry):
+        settings = self.catalog.format_for(entry["path"])
+        if entry["kind"] == "link":
+            return
+        if settings["mode"] == "sidecar" or (entry["directory"] and settings["mode"] == "filename"):
+            Sidecar(path).write(entry["tags"])
+            entry["externalTags"] = entry["tags"][:]
+        elif settings["mode"] == "filename":
+            name = tagged_name(path.name, entry["tags"], delimiter=settings["delimiter"], prefix=settings["prefix"])
+            destination = path.with_name(name)
+            if destination != path:
+                if destination.exists():
+                    raise FileExistsError(destination)
+                transfer_sidecar(path, destination, copying=False, check_only=True)
+                path.rename(destination)
+                transfer_sidecar(path, destination, copying=False)
+                entry.update(name=name, path=destination.relative_to(self.root).as_posix())
+                self.remember(entry["id"], entry["path"])
+            entry["externalTags"] = entry["tags"][:]
 
     def open_entry(self, entry_id: str) -> None:
         path = self.entry_path(entry_id)
-        if path.is_dir():
+        if path.suffix.casefold() == ".taglink":
+            path = self.links.target(entry_id)
+        elif path.is_dir():
             raise ValueError("请在文件列表中进入目录。")
-        os.startfile(path)
+        if os.name == "nt":
+            os.startfile(path)
+        else:
+            import subprocess
+
+            subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

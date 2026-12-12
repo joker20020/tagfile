@@ -20,7 +20,7 @@ def _check(result: int) -> None:
         raise OSError(f"Windows folder picker failed (HRESULT 0x{result & 0xffffffff:08X})")
 
 
-def choose_folder() -> Path | None:
+def _choose(*, folder: bool) -> Path | None:
     ole = c.WinDLL("ole32")
     ole.CoInitializeEx.argtypes = (c.c_void_p, w.DWORD)
     ole.CoCreateInstance.argtypes = (c.c_void_p, c.c_void_p, w.DWORD, c.c_void_p, c.POINTER(c.c_void_p))
@@ -34,9 +34,10 @@ def choose_folder() -> Path | None:
         options = w.DWORD()
         # IFileDialog::GetOptions / SetOptions
         _check(_method(dialog, 10, c.c_long, c.POINTER(w.DWORD))(dialog, c.byref(options)))
-        pick_folders = 0x20 | 0x40 | 0x08  # PICKFOLDERS, FORCEFILESYSTEM, NOCHANGEDIR
+        pick_folders = (0x20 if folder else 0) | 0x40 | 0x08
         _check(_method(dialog, 9, c.c_long, w.DWORD)(dialog, options.value | pick_folders))
-        _check(_method(dialog, 17, c.c_long, w.LPCWSTR)(dialog, "选择 Tagfile 工作空间"))
+        title = "选择 Tagfile 工作空间" if folder else "选择外部文件"
+        _check(_method(dialog, 17, c.c_long, w.LPCWSTR)(dialog, title))
         result = _method(dialog, 3, c.c_long, w.HWND)(dialog, None)  # IModalWindow::Show
         if result & 0xffffffff == 0x800704C7:  # HRESULT_FROM_WIN32(ERROR_CANCELLED)
             return None
@@ -53,3 +54,11 @@ def choose_folder() -> Path | None:
         if dialog:
             _method(dialog, 2, w.ULONG)(dialog)
         ole.CoUninitialize()
+
+
+def choose_folder() -> Path | None:
+    return _choose(folder=True)
+
+
+def choose_file() -> Path | None:
+    return _choose(folder=False)

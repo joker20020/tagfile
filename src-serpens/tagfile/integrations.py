@@ -1,0 +1,102 @@
+from functools import cache
+
+
+def register_integrations(command, registry, jobs, device_dir, require_workspace, pick_external, activate):
+    @cache
+    def synchronization():
+        from .sync.service import SyncService
+
+        return SyncService(device_dir, registry.store)
+
+    @cache
+    def analysis():
+        from .ai.analyze import AnalysisService
+
+        return AnalysisService(device_dir, registry, jobs)
+
+    @command("sync.device", "workspace:edit", action=str, values=dict)
+    def sync_device(*, scope, action, values, context):
+        context.check_cancelled()
+        service = synchronization()
+        if action == "state":
+            return {**service.identity(), "peers": service.peers()}
+        if action == "listen":
+            result = service.listen(str(values["host"]), int(values["port"]))
+            if values.get("advertise"):
+                result["discoveryPort"] = service.announce()
+            return result
+        if action == "discover":
+            return service.discover()
+        if action == "stop":
+            service.stop()
+            return {"stopped": True}
+        if action == "pair":
+            return service.pair(values["certificate"], values["fingerprint"], values["host"], int(values["port"]))
+        if action == "unpair":
+            service.unpair(values["deviceId"])
+            return {"removed": True}
+        if action == "spaces":
+            return service.spaces(values["deviceId"])
+        if action == "join":
+            root = pick_external("directory", context)
+            if root is None:
+                return None
+            service.accept(values["workspaceId"], values["deviceId"], root)
+            return activate(root, context)
+        raise ValueError("未知的设备操作")
+
+    @command("sync.workspace", "workspace:edit", workspaceId=str, action=str, values=dict)
+    def sync_workspace(*, scope, workspaceId, action, values, context):
+        require_workspace(context, workspaceId)
+        service = synchronization()
+        if action == "state":
+            return service.status(workspaceId)
+        if action == "share":
+            return service.share(workspaceId, values["deviceId"])
+        if action == "revoke":
+            return service.revoke(workspaceId, values["deviceId"])
+        if action == "policy":
+            return service.set_policy(workspaceId, values["directory"], bool(values["download"]))
+        if action == "resolve":
+            return service.resolve(workspaceId, values["conflictId"], values["candidate"])
+        if action == "evict":
+            return service.evict(workspaceId, values["entryId"], values["deviceId"])
+        if action == "sync":
+            return jobs.submit(workspaceId, "sync", lambda progress: service.sync(
+                workspaceId, values["deviceId"], entry_id=values.get("entryId"), progress=progress,
+            ))
+        raise ValueError("未知的同步操作")
+
+    @command("ai.settings", "workspace:edit", action=str, values=dict)
+    def ai_settings(*, scope, action, values, context):
+        context.check_cancelled()
+        service = analysis()
+        if action == "state":
+            return service.settings()
+        if action == "configure":
+            return service.configure(values["role"], values["endpoint"], values["model"], values.get("apiKey"))
+        if action == "test":
+            return service.test(values["role"])
+        raise ValueError("未知的模型操作")
+
+    @command("ai.workspace", "workspace:edit", workspaceId=str, action=str, values=dict)
+    def ai_workspace(*, scope, workspaceId, action, values, context):
+        require_workspace(context, workspaceId)
+        service = analysis()
+        if action == "preview":
+            return service.preview(workspaceId, values["entryIds"], values.get("directoryId"))
+        if action == "analyze":
+            return service.analyze(workspaceId, values["entryIds"], directory_id=values.get("directoryId"),
+                                   preview_token=values["previewToken"])
+        if action == "suggestions":
+            return service.suggestions(workspaceId, values.get("entryId"))
+        if action == "review":
+            return service.review(workspaceId, values["suggestionId"], values["decision"], values.get("value"))
+        if action == "rules":
+            return service.rules(workspaceId)
+        if action == "permission":
+            return service.permission(workspaceId, values["directoryId"], bool(values["background"]),
+                                      bool(values["autoWrite"]), bool(values.get("allowExternal")))
+        raise ValueError("未知的 AI 操作")
+
+    return synchronization, analysis

@@ -1,8 +1,18 @@
 [project]
 name = "tagfile"
-version = "0.1.0"
+version = "0.2.0"
 requires-python = ">=3.12,<3.13"
-dependencies = ["serpens"]
+dependencies = [
+    "serpens",
+    "agentscope>=2.0.10,<2.1",
+    "keyring>=25",
+    "mgrs>=1.5",
+    "openlocationcode>=1.0",
+    "pillow>=11",
+    "pydantic>=2",
+    "pypdfium2>=4",
+    "watchdog>=6",
+]
 
 [dependency-groups]
 dev = ["pytest>=9"]
@@ -11,5 +21,6 @@ dev = ["pytest>=9"]
 serpens = { path = "../../serpens" }
 
 [tool.pytest.ini_options]
+addopts = "--import-mode=importlib"
 pythonpath = ["."]
 testpaths = ["tests"]

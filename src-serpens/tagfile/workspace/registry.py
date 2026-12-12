@@ -68,6 +68,9 @@ class WorkspaceRegistry:
         manifest = internal / "workspace.json"
 
         with self._lock:
+            attached_spaces = self.list()
+            if any(attached.root != root and attached.root.is_relative_to(root) for attached in attached_spaces):
+                raise ValueError("该文件夹包含已经打开的工作空间。")
             if manifest.exists():
                 data = read_json(manifest)
                 if data["version"] != 1:
@@ -81,14 +84,12 @@ class WorkspaceRegistry:
             row = self._state["workspaces"].get(workspace_id)
             if row and Path(row["root"]) != root and Path(row["root"]).is_dir():
                 raise ValueError("同一工作空间已在另一个位置打开。")
-            for attached in self.list():
-                if attached.id != workspace_id and attached.root.is_relative_to(root):
-                    raise ValueError("该文件夹包含已经打开的工作空间。")
             self._state["workspaces"][workspace_id] = {
                 "root": str(root), "directory": row["directory"] if row else "",
             }
             self._state["active"] = workspace_id
-            self._stores.pop(workspace_id, None)
+            if row and Path(row["root"]) != root:
+                self._stores.pop(workspace_id, None)
             write_json(self.path, self._state)
             return self.get(workspace_id)
 
@@ -120,8 +121,11 @@ class WorkspaceRegistry:
         with self._lock:
             workspace = self.get(workspace_id)
             if workspace_id not in self._stores:
-                self._stores[workspace_id] = WorkspaceStore(
+                store = WorkspaceStore(
                     workspace.root, workspace.id, self._state["actor"],
                     self.path.parent / "indexes" / f"{workspace.id}.sqlite3",
                 )
+                if workspace.available:
+                    store.files.recover()
+                self._stores[workspace_id] = store
             return self._stores[workspace_id]

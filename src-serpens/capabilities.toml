@@ -1,6 +1,6 @@
 [[capabilities]]
 windows = ["main"]
-platforms = ["windows"]
+platforms = ["windows", "linux"]
 origin = "app"
 
 [[capabilities.grants]]

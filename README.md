@@ -1,6 +1,6 @@
 # Tagfile
 
-Tagfile 是基于 Serpens、WebView2 和 Vue 3 的 Windows 文件管理器。当前版本可以就地打开多个文件夹工作空间、浏览和搜索条目、添加标签和编辑文本字段。
+Tagfile 是基于 Serpens、WebView2 和 Vue 3 的 Windows 文件管理器。应用支持多个文件夹工作空间、标签库、自定义字段、外部链接、设备同步和 AgentScope 2.0 文件分析。
 
 ## 在 Windows 上运行
 
@@ -28,4 +28,9 @@ $env:SERPENS_MAKENSIS = 'C:\path\to\makensis.exe'
 uv run --locked python -m serpens build --format installer --output ../.artifacts/dist
 ```
 
-[架构设计](docs/architecture.md) · [分阶段实施计划](docs/superpowers/plans/2026-12-12-tagfile-implementation.md)
+## 使用设备同步与 AI
+
+- 在“设备”中启动监听，在两端核对并录入对方的设备指纹和证书，再授权共享当前空间。接收方选择本地文件夹加入，可设定每个目录是否下载正文。同步前只读取已加入空间及已获授权的内容。
+- 在“AI”中分别设置文本与多模态模型端点。分析前可以查看将使用的文字、图像和模型，分析后逐项采纳、编辑或拒绝建议。目录后台分析与自动写入由各设备按空间授权。
+
+[架构设计](docs/architecture.md) · [分阶段实施计划](docs/superpowers/plans/2026-12-12-tagfile-implementation.md) · [Windows 验收驱动](scripts/accept-windows.ps1) · [Ubuntu 实机复跑说明](src-serpens/tests/portability/README.md)
