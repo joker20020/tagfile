@@ -1462,18 +1462,31 @@ wheels = [
 ]
 
 [[package]]
-name = "serpens"
+name = "serpens-desktop"
 version = "0.1.0"
-source = { directory = "../../serpens" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
+    { name = "tomlkit" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2a/7e/873f6f29cb13e3e4f0687de89d528ab985878bc7e1476af648de1acb4469/serpens_desktop-0.1.0-py3-none-any.whl", hash = "sha256:5175dc1a26098370aa56122d1cfde1aee044f09c01bfb4b698f1a0e35d6fb985", size = 328104, upload-time = "2026-12-12T18:47:17.923Z" },
+]
+
+[[package]]
+name = "serpens-updater"
+version = "0.1.0"
+source = { directory = "../vendor/serpens-updater" }
+dependencies = [
+    { name = "cryptography" },
+    { name = "serpens-desktop" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "cryptography", specifier = ">=45" }]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8" }]
+requires-dist = [
+    { name = "cryptography", specifier = ">=45" },
+    { name = "serpens-desktop", specifier = ">=0.1.0" },
+]
 
 [[package]]
 name = "shellingham"
@@ -1553,7 +1566,8 @@ dependencies = [
     { name = "pillow" },
     { name = "pydantic" },
     { name = "pypdfium2" },
-    { name = "serpens" },
+    { name = "serpens-desktop" },
+    { name = "serpens-updater" },
     { name = "watchdog" },
 ]
 
@@ -1572,7 +1586,8 @@ requires-dist = [
     { name = "pillow", specifier = ">=11" },
     { name = "pydantic", specifier = ">=2" },
     { name = "pypdfium2", specifier = ">=4" },
-    { name = "serpens", directory = "../../serpens" },
+    { name = "serpens-desktop", specifier = "==0.1.0" },
+    { name = "serpens-updater", directory = "../vendor/serpens-updater" },
     { name = "watchdog", specifier = ">=6" },
 ]
 
@@ -1605,6 +1620,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/d4/9c/7035b0bcfaa68d1ee4803fc5be5214ad865669b05bd20e7105ae8a18afc6/tiktoken-0.14.0-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:b950248272f1b303dc32986396e2dccfa10cf6d1e83ec8f0bba1776660305482", size = 1250635, upload-time = "2026-08-17T19:48:54.392Z" },
     { url = "https://files.pythonhosted.org/packages/bc/1d/69cabf18bed7f4366da076735816abce0d4db3fae491ae338a6612128777/tiktoken-0.14.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:3de75343041a1c57333b1e707ac8a9769738241d7d6a55d39e12cf84548337c6", size = 1316085, upload-time = "2026-08-17T19:48:55.525Z" },
     { url = "https://files.pythonhosted.org/packages/bd/bd/a2e884fb1402cba5be08836590320012b2d8ada0e2eef9911a64df4bcd2d/tiktoken-0.14.0-cp312-cp312-win_amd64.whl", hash = "sha256:087538c080e5ff421abd3a0785ed63c5111d06af98e6cd0d374dbe5969147ca3", size = 941208, upload-time = "2026-08-17T19:48:56.938Z" },
+]
+
+[[package]]
+name = "tomlkit"
+version = "0.15.3"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c9/85/4a7c68111c057a6498f5bc721ef93b388b420bb31d7020759f18a5f0c2ec/tomlkit-0.15.3.tar.gz", hash = "sha256:b3c3020ec1a4bd469d12e31fb4da938e7f6ba758cdbec3fd9047db63120eaf81", size = 204435, upload-time = "2026-11-24T07:21:10.422Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c3/49/6b0a22e69c844c0b18cb66c206bdd791693d0cf845badc5f84e6448f2192/tomlkit-0.15.3-py3-none-any.whl", hash = "sha256:a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1", size = 55467, upload-time = "2026-11-24T07:21:11.239Z" },
 ]
 
 [[package]]

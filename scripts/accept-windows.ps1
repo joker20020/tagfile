@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
 Build or inspect one Tagfile Windows release candidate and record acceptance evidence.
 
@@ -118,15 +118,13 @@ function Read-Checkout([string]$Directory) {
 function Build-Candidate {
     $report.source = [ordered]@{
         tagfile = Read-Checkout $repo
-        serpens = Read-Checkout (Join-Path (Split-Path -Parent $repo) 'serpens')
+        serpens = 'serpens-desktop==0.1.0'
         python_lock_sha256 = Get-Sha256 (Join-Path $source 'uv.lock')
-        frontend_lock_sha256 = Get-Sha256 (Join-Path $repo 'desktop/package-lock.json')
+        frontend_lock_sha256 = Get-Sha256 (Join-Path $repo 'package-lock.json')
     }
     $uv = (Get-Command uv -ErrorAction Stop).Source
     $npm = (Get-Command npm.cmd -ErrorAction Stop).Source
-    Assert-Command 'npm-ci' $npm @('--prefix', (Join-Path $repo 'desktop'), 'ci')
-    & (Join-Path $PSScriptRoot 'build-ui.ps1') *> (Join-Path $runDir 'build-ui.log')
-    if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed. See build-ui.log.' }
+    Assert-Command 'npm-ci' $npm @('--prefix', $repo, 'ci')
 
     Push-Location -LiteralPath $source
     try {
@@ -134,6 +132,13 @@ function Build-Candidate {
         if ($Python) { $sync += @('--python', $Python) }
         Assert-Command 'uv-sync' $uv $sync
         $report.checks.locked_dependencies = 'passed'
+        if (-not $env:SERPENS_WEBVIEW2_LOADER) {
+            $env:SERPENS_WEBVIEW2_LOADER = & $uv run --locked python -c "from importlib.resources import files; print(files('serpens.host').joinpath('webview2_sdk', 'WebView2Loader.dll'))"
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $env:SERPENS_WEBVIEW2_LOADER)) { throw 'The locked Serpens wheel has no bundled WebView2 loader.' }
+        }
+        foreach ($ipc in @('brownfield', 'isolation')) {
+            Assert-Command "verify-$ipc" $npm @('--prefix', $repo, 'run', 'serpens', '--', 'dev', '--verify', '--mode', $ipc)
+        }
         Assert-Command 'doctor' $uv @('run', '--locked', 'python', '-m', 'serpens', 'doctor', '--mode', $Mode)
 
         foreach ($phase in $report.phases.Keys) {
@@ -148,16 +153,9 @@ function Build-Candidate {
             $record.log = "$phase.log"
         }
 
-        $stage = (New-Item -ItemType Directory -Force -Path (
-            Join-Path $source ".artifacts/release-$Mode-$runId"
-        )).FullName
-        foreach ($relative in @('tagfile', 'serpens.toml', 'capabilities.toml', 'updater.toml', 'sdk', 'frame', $Mode)) {
-            $path = Join-Path $source $relative
-            if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination $stage -Recurse }
-        }
         $dist = Join-Path $runDir 'dist'
-        Assert-Command 'build' $uv @('run', '--locked', 'python', '-m', 'serpens', 'build', '--project', $stage,
-                                    '--mode', $Mode, '--format', 'installer', '--output', $dist)
+        Assert-Command 'build' $npm @('--prefix', $repo, 'run', 'serpens', '--', 'build', '--mode', $Mode,
+                                      '--format', 'installer', '--output', $dist)
         $archives = @(Get-ChildItem -LiteralPath $dist -File -Filter '*-setup.exe')
         if ($archives.Count -ne 1) { throw 'The build must produce exactly one installer.' }
         $report.checks.build = 'passed'

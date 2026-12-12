@@ -2,30 +2,26 @@
 
 ## Ubuntu 24.04
 
-在与 Serpens 相邻的 Tagfile 检出中，使用发行版 Python 3.12 及系统 GI 绑定。安装 GTK 4、WebKitGTK 6.0 和打包依赖后，从 Tagfile 根目录构建界面和原生包。每种 IPC 模式安装对应的 deb，然后运行同模式的测试。
+从 Tagfile 仓库根目录安装桌面 GI 绑定并构建对应模式的 deb。使用发行版 Python 3.12。
 
 ```bash
-npm --prefix desktop ci
-mkdir -p src-serpens/sdk .artifacts/acceptance/P
-cp ../serpens/examples/notes/sdk/bridge.js src-serpens/sdk/bridge.js
-npm --prefix desktop run build
-cd src-serpens
-uv venv --python /usr/bin/python3 --system-site-packages
-uv sync --locked --python /usr/bin/python3
+sudo apt-get install python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 dpkg
+npm ci
+uv venv src-serpens/.venv --python /usr/bin/python3 --system-site-packages
+uv sync --project src-serpens --locked --python /usr/bin/python3
 mode=brownfield
-uv run --locked python -m serpens build --mode "$mode" --format deb \
-  --output "../.artifacts/acceptance/P/$mode"
+npm run serpens -- build --mode "$mode" --format deb
+sudo apt install ./.artifacts/dist/tagfile-*-"$mode"-amd64.deb
 ```
 
-为自动化用例准备 Serpens 发行文档中的 Weston、Xvfb 和 D-Bus 依赖。安装本次生成的 deb 后，在 `src-serpens` 中执行以下命令。测试比对 GTK 实际连接的后端与选定的 Wayland 或 X11，记录 WebKitGTK 版本、IPC 模式、安装包清单摘要及结果。每次复跑追加一组 JSONL 记录。
+登录相应的 Wayland 或 X11 图形会话，在项目根目录运行下面的测试。分别测试两种 IPC 模式与两个桌面后端。测试核对 GTK 实际使用的后端与所选会话，记录 WebKitGTK、模式和安装包证据。
 
 ```bash
-for desktop in wayland x11; do
-  bash ../../serpens/.github/scripts/run-ubuntu-desktop.sh "$desktop" \
-    .venv/bin/python -m pytest tests/portability/test_desktop.py -q \
-    --desktop="$desktop" --ipc-mode="$mode" --portability-installed=/usr/bin/tagfile \
-    --acceptance-report="../.artifacts/acceptance/P/$desktop-$mode.jsonl" || exit 1
-done
+desktop=wayland  # 在 X11 会话中使用 x11
+mkdir -p .artifacts/acceptance/P
+src-serpens/.venv/bin/python -m pytest src-serpens/tests/portability/test_desktop.py -q \
+  --desktop="$desktop" --ipc-mode="$mode" --portability-installed=/usr/bin/tagfile \
+  --acceptance-report=".artifacts/acceptance/P/$desktop-$mode.jsonl"
 ```
 
 在可见的真实会话中加入 `-s --portability-interactive`，直接运行上述 pytest 命令。按终端提示选择两个中文目录、取消一次选择，再在单独的多选对话框中同时返回两个目录。分类验证应覆盖 `wayland/brownfield`、`wayland/isolation`、`x11/brownfield` 和 `x11/isolation`。
@@ -34,7 +30,7 @@ done
 
 ## Windows 11 x64
 
-在准备 Loader、NSIS 和标准 CPython 3.12 后，从 Tagfile 根目录分别运行两种模式，保留编译日志、JUnit 与候选包摘要。
+在准备 Node.js 24、uv、NSIS 和标准 CPython 3.12 后，从 Tagfile 根目录分别运行两种模式，保留编译日志、JUnit 与候选包摘要。
 
 ```powershell
 ./scripts/accept-windows.ps1 -Mode brownfield

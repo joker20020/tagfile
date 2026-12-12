@@ -1,0 +1,12 @@
+[project]
+name = "serpens-updater"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["serpens-desktop>=0.1.0", "cryptography>=45"]
+
+[project.entry-points."serpens.plugins"]
+updater = "serpens_updater.plugin:create_plugin"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

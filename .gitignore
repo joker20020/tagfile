@@ -5,7 +5,8 @@
 .pytest_cache/
 __pycache__/
 node_modules/
-/src-serpens/.serpens/
+src-serpens/.serpens/
 src-serpens/brownfield/
 src-serpens/isolation/
-src-serpens/sdk/
+dist/
+src-serpens/updater.toml

@@ -1,0 +1,103 @@
+name: Tagfile release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tagfile-stable-release
+  cancel-in-progress: false
+
+env:
+  TAGFILE_UPDATE_PUBLIC_KEY: ${{ vars.TAGFILE_UPDATE_PUBLIC_KEY }}
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+        mode: [brownfield, isolation]
+    runs-on: ${{ matrix.os }}
+    env:
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.10.2'
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Windows'
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Prepare Windows runtime and NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis --yes --no-progress; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          uv sync --project src-serpens --locked --python (Get-Command python).Source
+      - name: Prepare Ubuntu desktop runtime
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 dpkg
+          (cd src-serpens && uv venv --python /usr/bin/python3 --system-site-packages && uv sync --locked --python /usr/bin/python3)
+      - run: npm ci
+      - name: Enable the vendored updater and embed its public key
+        run: uv run --project src-serpens --locked python scripts/release.py configure
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        run: npm run serpens -- build --mode ${{ matrix.mode }} --format installer
+      - name: Build Ubuntu package
+        if: runner.os == 'Linux'
+        run: npm run serpens -- build --mode "$MODE" --format deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tagfile-${{ matrix.os }}-${{ matrix.mode }}
+          path: |
+            .artifacts/dist/*-setup.exe
+            .artifacts/dist/*-amd64.deb
+          include-hidden-files: true
+          if-no-files-found: error
+
+  release:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.10.2'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tagfile-*
+          merge-multiple: true
+          path: assets
+      - name: Install the locked signing tool
+        run: uv sync --project src-serpens --locked --no-dev --python /usr/bin/python3
+      - name: Sign one manifest and verify all four installers
+        env:
+          TAGFILE_UPDATE_PRIVATE_KEY: ${{ secrets.TAGFILE_UPDATE_PRIVATE_KEY }}
+        run: src-serpens/.venv/bin/python scripts/release.py sign assets
+      - name: Publish the installers and verified manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft > "$RUNNER_TEMP/tagfile-draft"; then
+            test "$(cat "$RUNNER_TEMP/tagfile-draft")" = true || { echo "Release already public"; exit 1; }
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Tagfile $GITHUB_REF_NAME" --generate-notes
+          fi
+          gh release upload "$GITHUB_REF_NAME" assets/* --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Connection, Download, FolderOpened, Link, Lock, Monitor, Plus, Refresh, Search, Setting, Warning } from '@element-plus/icons-vue'
-import { bridge } from './bridge'
-import { notify } from './notify'
+import { bridge } from '../services/bridge'
+import { notify } from '../services/notify'
 
-interface Peer { deviceId: string; host: string; port: number }
-interface Device { deviceId: string; certificate: string; peers: Peer[] }
+interface Peer { deviceId: string; host: string; port: number; relay?: boolean }
+interface RelayState { configured: boolean; connected: boolean; url: string; caFile: string; error: string | null }
+interface Device { deviceId: string; certificate: string; peers: Peer[]; relay: RelayState }
 interface Space { id: string; path: string; name: string; directory: string; available: boolean; rejoin?: boolean }
 interface Conflict { id: string; path?: string; candidates?: { id: string; value: unknown }[]; property?: string }
 interface SyncState {
@@ -28,6 +29,10 @@ const host = ref('')
 const port = ref(0)
 const fingerprint = ref('')
 const certificate = ref('')
+const useRelay = ref(false)
+const relayUrl = ref('')
+const relayToken = ref('')
+const relayCaFile = ref('')
 const peer = ref('')
 const remoteSpaces = ref<string[]>([])
 const remoteChecked = ref(false)
@@ -53,16 +58,41 @@ async function run(work: () => Promise<void>) {
 
 async function refresh() {
   device.value = await send<Device>('state')
+  if (!relayUrl.value) relayUrl.value = device.value.relay.url
+  if (!relayCaFile.value) relayCaFile.value = device.value.relay.caFile
   status.value = props.workspaceId ? await send<SyncState>('state', {}, true) : null
   if (!device.value.peers.some(item => item.deviceId === peer.value)) peer.value = device.value.peers[0]?.deviceId ?? ''
 }
 
 async function pair() {
   await run(async () => {
-    await send('pair', { certificate: certificate.value, fingerprint: fingerprint.value.trim(), host: host.value, port: port.value })
+    await send('pair', {
+      certificate: certificate.value, fingerprint: fingerprint.value.trim(),
+      host: host.value, port: port.value, relay: useRelay.value,
+    })
     certificate.value = ''
     await refresh()
     notify('success', '设备已配对。')
+  })
+}
+
+async function configureRelay() {
+  await run(async () => {
+    const relay = await send<RelayState>('relayConfigure', {
+      url: relayUrl.value.trim(), token: relayToken.value.trim() || undefined, caFile: relayCaFile.value.trim() || undefined,
+    })
+    relayToken.value = ''
+    if (device.value) device.value.relay = relay
+    notify('success', '中继设置已保存。')
+  })
+}
+
+async function disableRelay() {
+  await run(async () => {
+    const relay = await send<RelayState>('relayDisable')
+    if (device.value) device.value.relay = relay
+    relayToken.value = ''
+    notify('success', 'WAN 中继已断开。')
   })
 }
 
@@ -94,6 +124,16 @@ async function join(workspaceId: string) {
 
 watch(peer, () => { remoteSpaces.value = []; remoteChecked.value = false })
 watch(() => props.workspaceId, () => run(refresh), { immediate: true })
+let relayPoll: number | undefined
+onMounted(() => {
+  relayPoll = window.setInterval(() => {
+    if (busy.value || !device.value?.relay.configured) return
+    void send<RelayState>('relayStatus').then(relay => {
+      if (device.value) device.value.relay = relay
+    }).catch(() => {})
+  }, 4000)
+})
+onUnmounted(() => window.clearInterval(relayPoll))
 </script>
 
 <template>
@@ -120,7 +160,7 @@ watch(() => props.workspaceId, () => run(refresh), { immediate: true })
             <el-form-item label="设备">
               <el-select v-model="peer" :disabled="busy">
                 <el-option v-for="item in device.peers" :key="item.deviceId" :value="item.deviceId"
-                           :label="item.host + ':' + item.port + ' · ' + item.deviceId.slice(0, 12)" />
+                           :label="(item.relay ? 'WAN 中继' : item.host + ':' + item.port) + ' · ' + item.deviceId.slice(0, 12)" />
               </el-select>
             </el-form-item>
           </el-form>
@@ -159,12 +199,14 @@ watch(() => props.workspaceId, () => run(refresh), { immediate: true })
               <ul v-if="discovered.length" class="sync-list">
                 <li v-for="item in discovered" :key="item.deviceId">
                   <code :title="item.deviceId">{{ item.deviceId }}</code>
-                  <el-button @click="host = item.host; port = item.port">{{ item.host }}:{{ item.port }}</el-button>
+                  <el-button @click="host = item.host; port = item.port; useRelay = false">{{ item.host }}:{{ item.port }}</el-button>
                 </li>
               </ul>
               <el-form class="sync-form" label-position="top" @submit.prevent="pair">
-                <el-form-item label="对端地址"><el-input v-model="host" required /></el-form-item>
-                <el-form-item label="端口"><el-input v-model.number="port" type="number" min="1" max="65535" required /></el-form-item>
+                <el-checkbox v-model="useRelay" class="sync-span">通过 WAN 中继连接</el-checkbox>
+                <el-form-item v-if="!useRelay" label="对端地址"><el-input v-model="host" required /></el-form-item>
+                <el-form-item v-if="!useRelay" label="端口"><el-input v-model.number="port" type="number" min="1" max="65535" required /></el-form-item>
+                <el-alert v-else class="sync-span" title="两台设备需连接同一个中继。请通过可信渠道交换证书并核对指纹。" type="info" :closable="false" />
                 <el-form-item label="核对后的指纹" class="sync-span"><el-input v-model="fingerprint" required spellcheck="false" /></el-form-item>
                 <el-form-item label="对端 PEM 证书" class="sync-span"><el-input v-model="certificate" type="textarea" :rows="3" required spellcheck="false" /></el-form-item>
                 <div class="sync-span"><el-button type="primary" native-type="submit" :disabled="busy">信任并配对</el-button></div>
@@ -193,6 +235,32 @@ watch(() => props.workspaceId, () => run(refresh), { immediate: true })
           </el-space>
         </el-form>
         <el-collapse v-if="device" v-model="localSections" class="sync-disclosures">
+          <el-collapse-item name="relay" title="WAN 中继">
+            <template #title>
+              <span class="collapse-title">
+                <el-icon aria-hidden="true"><Connection /></el-icon>WAN 中继
+                <el-tag v-if="device.relay.connected" type="success" effect="light">已连接</el-tag>
+                <el-tag v-else-if="device.relay.configured && !device.relay.error" type="info" effect="plain">正在连接</el-tag>
+              </span>
+            </template>
+            <el-form class="sync-form" label-position="top" @submit.prevent="configureRelay">
+              <el-alert v-if="device.relay.error" :title="device.relay.error" class="sync-span" type="warning" :closable="false" show-icon />
+              <el-form-item label="中继地址" class="sync-span">
+                <el-input v-model="relayUrl" placeholder="tls://relay.example.com:7443" required spellcheck="false" />
+              </el-form-item>
+              <el-form-item label="中继密钥" class="sync-span">
+                <el-input v-model="relayToken" type="password" show-password autocomplete="off"
+                          :placeholder="device.relay.configured ? '留空保留现有密钥' : '输入部署时生成的密钥'" />
+              </el-form-item>
+              <el-form-item label="自签证书的 CA 文件路径（可选）" class="sync-span">
+                <el-input v-model="relayCaFile" spellcheck="false" />
+              </el-form-item>
+              <el-space class="sync-span" wrap>
+                <el-button type="primary" native-type="submit" :disabled="busy">连接中继</el-button>
+                <el-button v-if="device.relay.configured" :disabled="busy" @click="disableRelay">断开并移除设置</el-button>
+              </el-space>
+            </el-form>
+          </el-collapse-item>
           <el-collapse-item name="identity" title="本机证书与设备指纹">
             <template #title><span class="collapse-title"><el-icon aria-hidden="true"><Lock /></el-icon>本机证书与设备指纹</span></template>
             <el-form label-position="top">

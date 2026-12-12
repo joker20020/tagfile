@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { Check, Connection, Document, FolderOpened, List, Lock, MagicStick, Refresh, Setting, VideoCamera, View, Warning } from '@element-plus/icons-vue'
-import { bridge } from './bridge'
-import { notify } from './notify'
+import { bridge } from '../services/bridge'
+import { notify } from '../services/notify'
 
 interface Model { endpoint: string; model: string; hasKey: boolean }
 interface Clip { start: number; end: number }

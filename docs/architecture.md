@@ -22,6 +22,8 @@
 
 工作空间切换器提供“新建文件夹作为工作空间”“打开已有文件夹”“切换”和“从列表移除”。首次打开普通文件夹时，Tagfile 在其中建立 `.tagfile/workspace.json` 并就地索引文件；已有空间则读取原 UUID。切换器显示名称和路径以区分同名文件夹。应用重启恢复上次使用的空间；移动硬盘离线时保留列表项，用户仍可打开其他空间。
 
+「工作空间」页面显示本机登记的所有空间和在线状态。从列表移除会释放本机的窗格、监听和任务，目录、文件及空间元数据仍可通过再次打开恢复。移动盘断开时当前窗格显示离线，后台作业停止访问旧根目录。原路径恢复后刷新窗格。盘符变化时用「重新定位」选到原目录，Tagfile 核对空间 ID；同一盘符被其他磁盘占用时，Tagfile 同时核对目录对象身份，避免把索引或文件写入新盘。
+
 | 范围 | 归属与行为 |
 | --- | --- |
 | 设备 | 本机登记表保存空间 UUID、根路径、上次打开时间和浏览位置。再次打开同一文件夹复用登记项。文件夹移动后可选择新位置，核对 UUID 后重新关联。从列表移除会停止该空间的本机任务并释放文件句柄，磁盘上的文件和 `.tagfile` 随时可以重新打开。 |
@@ -34,12 +36,12 @@
 | 层 | 选型 | 在 Tagfile 中承担的职责 |
 | --- | --- | --- |
 | 桌面宿主与 IPC | **Serpens、Win32、Microsoft Edge WebView2** | 复用 Serpens 的原生窗口、文档会话、权限和 Bridge。前端通过 `invoke` 发命令，通过 `listen` 接收进度和目录变更。 |
-| 界面 | **Vue 3、TypeScript、CSS、Vite** | 目录树、文件视图、标签面板和属性编辑器采用 Vue 单文件组件，以 Composition API 管理选择状态和异步查询。Vite 将组件编译为本地静态资源，由 Serpens 在 WebView2 中加载。Node.js 用于开发与构建。[Vue 与 TypeScript](https://vuejs.org/guide/typescript/overview.html) · [Vite 静态构建](https://vite.dev/guide/build) |
+| 界面 | **Vue 3、Element Plus、TypeScript、Vite** | 文件视图、标签面板、工作空间和设置页共享 Element Plus 组件。主题含跟随系统、浅色和深色，在当前设备保存。Vite 将界面编译为静态资源，由 Serpens 在 WebView2 中加载。[Vue 与 TypeScript](https://vuejs.org/guide/typescript/overview.html) · [Vite 静态构建](https://vite.dev/guide/build) |
 | 应用核心与文件操作 | **CPython 3.12 x64、pathlib、os、shutil、Win32 API** | Python 实现扫描和文件操作。Windows 适配层接入原生目录选择器、系统默认打开及 `ReadDirectoryChangesW` 变更通知。通知溢出后按目录重扫。[Windows 目录变更通知](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-readdirectorychangesw) |
 | 本地存储与搜索 | **SQLite（Python sqlite3）、UTF-8 JSON** | SQLite 为目录、标签和自定义字段建立本机查询索引。JSON 保存工作空间的可移植记录、链接及变更历史。实际文件保留在用户的目录结构中。 |
 | 设备同步 | **Python 后台线程与有界作业、TCP、双向 TLS、cryptography、SHA-256** | Tagfile 自研协议交换变更记录和文件分块，负责设备授权、断点续传和离线合并。标准库 `ssl` 承担传输加密，cryptography 处理身份密钥和变更签名。 |
 | AI 文件理解 | **AgentScope 2.0（Python SDK）、Pillow、pypdfium2** | Tagfile 提取文本或图像，由 AgentScope 调用用户配置的模型并返回结构化标签和字段建议。Pillow 处理图片，pypdfium2 在独立进程中提取 PDF 文字或渲染页面。模型凭据由 Windows 凭据管理器保存。[AgentScope 2.0](https://agentscope.io/blog/agentscope-faq/) · [PDFium 进程与线程约束](https://pypdfium2.readthedocs.io/en/stable/python_api.html) |
-| 构建、测试与交付 | **uv、npm、pytest、Serpens Windows 构建器、NSIS** | 分别锁定 Python 和前端依赖，构建静态界面，再打包 Windows x64 安装器。用 pytest 验证文件操作和同步协议，用真实 WebView2 验证桌面交互。 |
+| 构建、测试与交付 | **npm、uv、pytest、Serpens CLI、NSIS、GitHub Releases** | npm 与 uv 分别锁定前端和 Python 依赖。发布采用 npm CLI 和 PyPI 桌面运行时。Tagfile 仓库包含本地已有的更新插件，安装包使用随包固定的公开密钥验证发行清单和安装文件。 |
 
 Serpens 提供窗口、WebView2、IPC 和安装包构建能力。Tagfile 的 Vue 前端通过 Bridge 调用 Python 应用服务，Python 服务负责文件操作、同步与 AgentScope 2.0 分析作业。实施时在 `uv.lock` 中锁定通过验收的 `agentscope` 2.0.x 版本。
 
@@ -60,7 +62,7 @@ flowchart TD
     Sync -->|验证后应用| Core
 ```
 
-建议项目按责任分为 `desktop/`（WebView 页面和 Bridge 客户端）、`tagfile/app`（Serpens 工厂、能力、命令）、`workspace`（身份和实际文件操作）、`catalog`（标签、字段及查询）、`sync`、`ai` 和 `platform`（原生目录选择器、文件身份、凭据库）。同步和 AI 都通过核心提交变更。一个设备上的同一工作空间由单个写入器串行提交；索引查询和网络传输可以并行。
+使用 Serpens Vue 模板结构。根目录 `src/` 保存 WebView 界面和 Bridge 客户端，`src-serpens/` 保存宿主配置以及 Tagfile Python 服务。服务按职责分为 `app`、`workspace`、`catalog`、`sync`、`ai` 和 `platform`。自建中继的容器定义在 `deploy/relay/`。同步和 AI 都通过核心提交变更。一个设备上的同一工作空间由单个写入器串行提交，索引查询和网络传输可以并行。
 
 ### 工作空间磁盘格式
 
@@ -130,7 +132,7 @@ Tagfile 新空间默认保留文件原名。选择 TagSpaces 兼容模式后，�
 
 ## 6. Tagfile 设备同步协议
 
-同步引擎随应用运行，具有独立的网络服务与任务队列。建议首版支持手填地址和局域网发现，同一协议支持可直连的跨网设备；自动穿透和中继列为后续网络里程碑。关闭窗口时明确告知正在传输的任务是否暂停；本设计的初版随进程退出暂停，重开后续传。设备配置页显示配对、空间授权、最近联系时间和按空间统计的待处理任务。[Syncthing 的同步行为参考](https://docs.syncthing.net/users/syncing/)
+同步引擎随应用运行，具有独立的网络服务与任务队列。设备可以通过局域网发现、手填地址或自建中继连接。中继模式允许设备从各自的网络主动连接同一个公网 TCP/TLS 服务，设备之间仍通过双向 TLS 认证和传输。中继转发实时连接，双方同时在线时才传输正文。进程退出后暂停，重新连接后续传。设备配置页显示配对、空间授权、最近联系时间和按空间统计的待处理任务。[部署自建中继](../deploy/relay/README.md) · [Syncthing 的同步行为参考](https://docs.syncthing.net/users/syncing/)
 
 1. **配对与授权。** 每台设备本地生成长期身份密钥，设备 ID 取公钥指纹。双方核对二维码或指纹并明确接受，再单独授权空间 UUID。发现广播仅帮助找地址。使用成熟 TLS 库实现双向认证并固定已配对身份；撤销设备后关闭连接并停止提供清单或块，重新配对需要再次授权。
 2. **协商与发现差异。** 握手交换协议主次版本、必需特性、共同空间、各作者的连续已收序号和缺口。每个空间独立交换缺失变更及内容清单。收到有因果缺口的变更先暂存、请求前序，再按依赖顺序应用。操作 ID 和作者序号去重。版本不兼容时维持本地可用并提示升级。
@@ -161,7 +163,7 @@ Tagfile 0.3.0 使用同步协议 1.1，握手验证两端支持墓碑清理与�
 
 ## 8. Serpens 接入与验证
 
-技术栈依据相邻 Serpens 仓库的应用接口和 Windows 构建器（核对时 HEAD 为 `e31d9b6`）。下表是 Tagfile 的验收条件。先验证 Windows 安装包和真实 WebView2，再用独立的 Ubuntu 试验检验 Serpens 的跨平台能力。[Serpens 应用开发](../../serpens/docs/development.md) · [IPC 和权限](../../serpens/docs/ipc-security.md) · [发行与平台验收](../../serpens/docs/release.md)
+Tagfile 使用 npm 发布的 `@serpens-app/cli` 和 PyPI 发布的 `serpens-desktop`。下表是 Tagfile 的验收条件。先验证 Windows 安装包和真实 WebView2，再用独立的 Ubuntu 试验检验 Serpens 的跨平台能力。[Serpens 应用开发](https://github.com/joker20020/serpens/blob/main/docs/development.md) · [IPC 和权限](https://github.com/joker20020/serpens/blob/main/docs/ipc-security.md) · [发行与平台验收](https://github.com/joker20020/serpens/blob/main/docs/release.md)
 
 | 边界 | 应用接法 | 验收证据 |
 | --- | --- | --- |

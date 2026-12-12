@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { ArrowDown, ArrowLeft, Close, CollectionTag, Connection, CopyDocument, Delete, Document, Edit, Expand, Fold, Folder,
-  FolderAdd, Grid, Link, List, MagicStick, Moon, MoreFilled, Refresh, Scissor, Search, Sunny, Tickets, View } from '@element-plus/icons-vue'
+  FolderAdd, Grid, Link, List, MagicStick, Moon, MoreFilled, Refresh, Scissor, Search, Setting, Sunny, Tickets, View } from '@element-plus/icons-vue'
 import { ElMessageBox, type DropdownInstance } from 'element-plus'
-import { bridge } from './bridge'
-import { notify } from './notify'
-import CatalogPanel, { type Field } from './CatalogPanel.vue'
-import JobPanel from './JobPanel.vue'
-import AiPanel from './AiPanel.vue'
-import DevicePanel from './DevicePanel.vue'
-import ExternalLinkPanel from './ExternalLinkPanel.vue'
+import { bridge } from './services/bridge'
+import { notify } from './services/notify'
+import CatalogPanel, { type Field } from './components/CatalogPanel.vue'
+import JobsView from './views/JobsView.vue'
+import AiPanel from './components/AiPanel.vue'
+import SyncView from './views/SyncView.vue'
+import ExternalLinkPanel from './components/ExternalLinkPanel.vue'
+import SettingsView from './views/SettingsView.vue'
+import WorkspacesView from './views/WorkspacesView.vue'
+import { type ThemePreference } from './types/preferences'
 
 interface Space { id: string; name: string; path: string; directory: string; available: boolean }
 interface Entry {
@@ -28,7 +31,7 @@ interface Pane {
   page: number; total: number; marked: string[]; selected: Entry | null; revision: number
 }
 type Side = 'left' | 'right'
-type ViewName = 'files' | 'devices' | 'ai' | 'jobs'
+type ViewName = 'files' | 'workspaces' | 'devices' | 'ai' | 'jobs' | 'settings'
 type FileAction = 'create' | 'rename' | 'move' | 'copy'
 interface AnalysisTarget { entryIds: string[]; directoryId: string | null; label: string; external: boolean }
 interface CopyDrag { token: string; source: Side; workspaceId: string; entries: Entry[] }
@@ -37,8 +40,8 @@ interface FileClipboard { action: 'copy' | 'move'; workspaceId: string; entries:
 const fileMime = 'application/x-tagfile-file-copy'
 const tagMime = 'application/x-tagfile-tag'
 const labels = { left: '左栏', right: '右栏' }
-const views = { files: '文件', devices: '设备同步', ai: 'AI 助手', jobs: '后台任务' }
-const viewIcons = { files: Folder, devices: Connection, ai: MagicStick, jobs: Tickets }
+const views = { files: '文件', workspaces: '工作空间', devices: '设备同步', ai: 'AI 助手', jobs: '后台任务', settings: '设置' }
+const viewIcons = { files: Folder, workspaces: FolderAdd, devices: Connection, ai: MagicStick, jobs: Tickets, settings: Setting }
 const fileActionLabels = { create: '新建文件夹', rename: '重命名', move: '移动到文件夹', copy: '复制' }
 
 function newPane(space: Space | null = null, directory = space?.directory ?? ''): Pane {
@@ -53,12 +56,14 @@ const visibleSides = computed<Side[]>(() => dual.value ? ['left', 'right'] : ['l
 const currentPane = computed(() => panes[focused.value])
 const spaces = ref<Space[]>([])
 const active = computed(() => currentPane.value.space)
-const hasWorkspace = computed(() => visibleSides.value.some(side => panes[side].space?.available))
+const hasWorkspace = computed(() => visibleSides.value.some(side => panes[side].space))
 const view = ref<ViewName>('files')
 const visited = ref(new Set<ViewName>())
 const layout = ref('列表')
 const across = ref(false)
 const dark = ref(false)
+const themePreference = ref<ThemePreference>('system')
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
 const busy = ref(false)
 const narrowLayout = window.matchMedia('(max-width: 700px)')
 const narrow = ref(narrowLayout.matches)
@@ -113,6 +118,8 @@ const workspaceId = computed(() => active.value?.id ?? '')
 let removeSubscription: (() => Promise<void>) | undefined
 let reloadPending = false
 let refreshing = false
+let registryRefreshing = false
+let availabilityTimer: number | undefined
 
 function changeView(target: string) {
   if (!(target in views)) return
@@ -121,6 +128,7 @@ function changeView(target: string) {
   detailsOpen.value = false
   catalogOpen.value = false
   contextMenu.value?.handleClose()
+  if (target === 'workspaces') void refreshWorkspaceStatus().catch(() => { /* Use the explicit refresh action. */ })
 }
 
 function paneSpaceId(side: Side) { return panes[side].space?.id ?? '' }
@@ -136,10 +144,15 @@ function toggleSidebar() {
   try { localStorage.setItem('tagfile-sidebar-collapsed', String(sidebarPreference.value)) } catch { /* Session preference. */ }
 }
 
-function setTheme(isDark: boolean) {
-  dark.value = isDark
-  document.documentElement.classList.toggle('dark', isDark)
-  try { localStorage.setItem('tagfile-theme', isDark ? 'dark' : 'light') } catch { /* Session preference. */ }
+function applyTheme() {
+  dark.value = themePreference.value === 'dark' || (themePreference.value === 'system' && systemTheme.matches)
+  document.documentElement.classList.toggle('dark', dark.value)
+}
+
+function setTheme(preference: ThemePreference) {
+  themePreference.value = preference
+  applyTheme()
+  try { localStorage.setItem('tagfile-theme', preference) } catch { /* Session preference. */ }
 }
 
 function onShortcut(event: KeyboardEvent) {
@@ -231,11 +244,58 @@ async function reloadAll() {
   if (failure?.status === 'rejected') throw failure.reason
 }
 
-async function getSpaces() {
-  const result = await bridge.invoke<{ workspaces: Space[]; active: string | null; panes?: Partial<Record<Side, string>> }>(
+function listSpaces() {
+  return bridge.invoke<{ workspaces: Space[]; active: string | null; panes?: Partial<Record<Side, string>> }>(
     'workspace.list', { scope: 'active' })
+}
+
+async function getSpaces() {
+  const result = await listSpaces()
   spaces.value = result.workspaces
   return result
+}
+
+async function refreshWorkspaceStatus(explicit = false) {
+  if ((!explicit && (busy.value || document.hidden)) || registryRefreshing) return
+  registryRefreshing = true
+  try {
+    const result = await listSpaces()
+    if (!explicit && busy.value) return
+    spaces.value = result.workspaces
+    const reload: Side[] = []
+    for (const side of ['left', 'right'] as const) {
+      const pane = panes[side]
+      const previous = pane.space
+      if (!previous) continue
+      const current = result.workspaces.find(space => space.id === previous.id)
+      if (!current) {
+        await mountPane(side, null)
+        continue
+      }
+      pane.space = current
+      if (previous.available === current.available && previous.path === current.path) continue
+      pane.revision++
+      pane.entries = []
+      pane.marked = []
+      pane.selected = null
+      pane.total = 0
+      if (side === detailSide.value) detailsOpen.value = false
+      if (current.available && visibleSides.value.includes(side)) reload.push(side)
+    }
+    await Promise.all(reload.map(async side => {
+      const pane = panes[side]
+      const id = paneSpaceId(side)
+      try { await load(side) }
+      catch (failure) {
+        if (paneSpaceId(side) !== id || !pane.space?.available) return
+        if (!pane.directory && !pane.link) throw failure
+        pane.directory = ''
+        pane.link = null
+        pane.page = 1
+        await load(side)
+      }
+    }))
+  } finally { registryRefreshing = false }
 }
 
 async function mountPane(side: Side, space: Space | null, directory?: string) {
@@ -262,20 +322,20 @@ async function initializePanes() {
   for (const side of ['left', 'right'] as const) {
     let preferred = result.panes?.[side]
     try { preferred ??= localStorage.getItem('tagfile-workspace-' + side) ?? undefined } catch { /* Session preference. */ }
-    const space = spaces.value.find(item => item.id === preferred && item.available)
-      ?? spaces.value.find(item => item.id === result.active && item.available)
+    const space = spaces.value.find(item => item.id === preferred)
+      ?? spaces.value.find(item => item.id === result.active)
     if (space) await openPane(side, space.id, side === 'left' ? undefined : '')
   }
 }
 
-watch(workspaceId, async id => {
+watch([workspaceId, () => active.value?.available], async ([id, available]) => {
   if (paneSpaceId(detailSide.value) !== id) detailsOpen.value = false
   fields.value = []
   lastEdit.value = null
-  if (!id || !active.value?.available) return
+  if (!id || !available) return
   try {
     const catalog = await operate<{ fields: Field[] }>('catalog.read', { workspaceId: id, directory: '' })
-    if (workspaceId.value === id) fields.value = catalog.fields
+    if (workspaceId.value === id && active.value?.available) fields.value = catalog.fields
   } catch { /* Explicit catalog refresh remains available. */ }
 })
 
@@ -304,18 +364,37 @@ async function switchSpace(id: string, side = focused.value) {
   })
 }
 
-async function forget() {
+async function locateWorkspace(id: string) {
   await run(async () => {
-    const removed = workspaceId.value
-    await operate('workspace.forget')
-    const result = await getSpaces()
-    const fallback = spaces.value.find(item => item.id === result.active && item.available)
-      ?? spaces.value.find(item => item.available)
-    for (const side of ['left', 'right'] as const) {
-      if (paneSpaceId(side) !== removed) continue
-      if (fallback) await openPane(side, fallback.id)
-      else await mountPane(side, null)
+    const result = await bridge.invoke<Space | null>('workspace.locate', { action: 'open', workspaceId: id }, { timeoutMs: 180_000 })
+      .catch(error => {
+        if (error instanceof Error && error.message === 'NOT_FOUND') return null
+        throw error
+      })
+    if (result) {
+      await refreshWorkspaceStatus(true)
+      notify('success', '工作空间已重新连接。')
     }
+  })
+}
+
+async function forgetWorkspace(id: string) {
+  const space = spaces.value.find(item => item.id === id)
+  if (!space) return
+  try {
+    await ElMessageBox.confirm(`将「${space.name}」从此设备的工作空间列表移除？原文件和空间数据会保留在文件夹中。`,
+      '移除工作空间', { type: 'warning', confirmButtonText: '移除', cancelButtonText: '取消' })
+  } catch { return }
+  await run(async () => {
+    await operate('workspace.forget', { workspaceId: id })
+    await getSpaces()
+    for (const side of ['left', 'right'] as const) {
+      if (paneSpaceId(side) !== id) continue
+      await mountPane(side, null)
+      try { localStorage.removeItem('tagfile-workspace-' + side) } catch { /* Session preference. */ }
+    }
+    if (clipboard.value?.workspaceId === id) clipboard.value = null
+    notify('success', '已从此设备移除工作空间。')
   })
 }
 
@@ -356,7 +435,7 @@ function toggleDual() {
     if (detailSide.value === 'right') detailsOpen.value = false
   }
   try { localStorage.setItem('tagfile-dual', String(dual.value)) } catch { /* Session preference. */ }
-  if (dual.value && active.value?.available) void run(reloadAll)
+  if (dual.value) void run(reloadAll)
 }
 
 function inWorkspace(entry: Entry, side = focused.value) {
@@ -534,7 +613,7 @@ async function addLink(kind: string, rebind = false) {
 async function fileCommand(command: string) {
   if (command === 'trash') await run(async () => { trash.value = await operate<Entry[]>('entries.trash'); trashOpen.value = true })
   else if (command === 'scan') await run(async () => { await operate('entries.scan'); notify('success', '已提交扫描任务。') })
-  else if (command === 'forget') await forget()
+  else if (command === 'forget') await forgetWorkspace(workspaceId.value)
 }
 
 async function purgeEntry(entry: Entry) {
@@ -799,14 +878,20 @@ function entryKind(entry: Entry) { return entry.directory ? '文件夹' : entry.
 
 onMounted(async () => {
   try {
-    setTheme(localStorage.getItem('tagfile-theme') === 'dark')
+    const savedTheme = localStorage.getItem('tagfile-theme')
+    if (savedTheme === 'light' || savedTheme === 'dark') themePreference.value = savedTheme
     dual.value = localStorage.getItem('tagfile-dual') !== 'false'
     const sidebar = localStorage.getItem('tagfile-sidebar-collapsed')
     if (sidebar !== null) sidebarPreference.value = sidebar === 'true'
   } catch { /* Use the default desktop settings. */ }
+  applyTheme()
+  systemTheme.addEventListener('change', applyTheme)
   window.addEventListener('keydown', onShortcut)
   narrowLayout.addEventListener('change', updateSidebar)
   await run(initializePanes)
+  availabilityTimer = window.setInterval(() => {
+    void refreshWorkspaceStatus().catch(() => { /* The workspace page offers an explicit refresh. */ })
+  }, 4000)
   try {
     removeSubscription = await bridge.listen('workspace.changed', { scope: 'active' }, payload => {
       if (visibleSides.value.some(side => paneSpaceId(side) === (payload as { workspaceId?: string }).workspaceId)) requestReload()
@@ -814,6 +899,8 @@ onMounted(async () => {
   } catch { /* Explicit refresh remains available. */ }
 })
 onUnmounted(() => {
+  window.clearInterval(availabilityTimer)
+  systemTheme.removeEventListener('change', applyTheme)
   window.removeEventListener('keydown', onShortcut)
   narrowLayout.removeEventListener('change', updateSidebar)
   void removeSubscription?.()
@@ -837,7 +924,7 @@ onUnmounted(() => {
         </el-menu-item>
       </el-menu>
       <el-button class="sidebar-theme" text :icon="dark ? Sunny : Moon" :aria-label="dark ? '切换为浅色外观' : '切换为深色外观'"
-                 :title="dark ? '切换为浅色外观' : '切换为深色外观'" @click="setTheme(!dark)" />
+                 :title="dark ? '切换为浅色外观' : '切换为深色外观'" @click="setTheme(dark ? 'light' : 'dark')" />
     </el-aside>
     <el-container class="app-content" direction="vertical">
     <el-header class="app-header" height="auto">
@@ -845,7 +932,7 @@ onUnmounted(() => {
         <el-select v-if="!dual || !hasWorkspace" class="workspace-picker" aria-label="工作空间" placeholder="选择工作空间"
                    :model-value="workspaceId || undefined" :disabled="busy || !spaces.length"
                    popper-class="workspace-options" @change="switchSpace(String($event))">
-          <el-option v-for="space in spaces" :key="space.id" :label="space.name" :value="space.id" :disabled="!space.available" />
+          <el-option v-for="space in spaces" :key="space.id" :label="space.available ? space.name : space.name + '（离线）'" :value="space.id" />
         </el-select>
         <el-button id="choose-folder" :icon="FolderAdd" :disabled="busy" @click="chooseFolder">
           {{ dual && hasWorkspace ? '在' + labels[focused] + '打开文件夹' : '打开文件夹' }}
@@ -905,9 +992,17 @@ onUnmounted(() => {
                   <el-select :aria-label="labels[side] + '工作空间'" placeholder="选择工作空间"
                              :model-value="paneSpaceId(side) || undefined" :disabled="busy"
                              @change="switchSpace(String($event), side)">
-                    <el-option v-for="space in spaces" :key="space.id" :label="space.name" :value="space.id" :disabled="!space.available" />
+                    <el-option v-for="space in spaces" :key="space.id" :label="space.available ? space.name : space.name + '（离线）'" :value="space.id" />
                   </el-select>
                 </div>
+                <el-empty v-if="!panes[side].space?.available" class="pane-empty" :image-size="70"
+                          :description="panes[side].space ? '工作空间离线' : '选择工作空间开始浏览'">
+                  <el-space v-if="panes[side].space" wrap>
+                    <el-button :icon="Refresh" :disabled="busy" @click="run(() => refreshWorkspaceStatus(true))">刷新状态</el-button>
+                    <el-button type="primary" plain :icon="Folder" :disabled="busy" @click="locateWorkspace(paneSpaceId(side))">重新定位</el-button>
+                  </el-space>
+                </el-empty>
+                <template v-else>
                 <div class="pane-heading">
                   <el-breadcrumb separator="/" class="pane-breadcrumb">
                     <el-breadcrumb-item v-if="panes[side].space">
@@ -1024,6 +1119,7 @@ onUnmounted(() => {
                   <el-pagination :current-page="panes[side].page" :page-size="100" :total="panes[side].total"
                                  layout="total, prev, next" :disabled="busy" @current-change="goToPage(side, $event)" />
                 </div>
+                </template>
               </section>
             </el-splitter-panel>
           </el-splitter>
@@ -1098,16 +1194,23 @@ onUnmounted(() => {
         </el-splitter-panel>
       </el-splitter>
 
+      <el-scrollbar v-if="view === 'workspaces'" class="tool-view">
+        <WorkspacesView :workspaces="spaces" :busy="busy" @refresh="run(() => refreshWorkspaceStatus(true))"
+                        @locate="locateWorkspace" @forget="forgetWorkspace" />
+      </el-scrollbar>
       <el-scrollbar v-if="visited.has('devices')" v-show="view === 'devices'" class="tool-view">
-        <DevicePanel :workspace-id="workspaceId" :directory="currentPane.directory"
+        <SyncView :workspace-id="workspaceId" :directory="currentPane.directory"
                      @joined="space => run(async () => { await getSpaces(); await openPane(focused, space.id) })" />
       </el-scrollbar>
       <el-scrollbar v-if="view === 'ai'" class="tool-view">
         <AiPanel :key="workspaceId" :workspace-id="workspaceId" :results-revision="analysisRevision" @changed="run(reloadAll)" />
       </el-scrollbar>
       <el-scrollbar v-show="view === 'jobs'" class="tool-view">
-        <JobPanel v-if="active?.available" :workspace-id="workspaceId" @changed="requestReload" @completed="jobCompleted" />
+        <JobsView v-if="active?.available" :workspace-id="workspaceId" @changed="requestReload" @completed="jobCompleted" />
         <el-empty v-else description="打开工作空间后可以查看后台任务" />
+      </el-scrollbar>
+      <el-scrollbar v-if="view === 'settings'" class="tool-view">
+        <SettingsView :theme="themePreference" @theme="setTheme" />
       </el-scrollbar>
     </el-main>
     </el-container>

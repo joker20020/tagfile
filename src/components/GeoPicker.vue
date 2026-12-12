@@ -4,9 +4,9 @@ import { Check, FullScreen, Minus, Plus } from '@element-plus/icons-vue'
 import {
   clampView, formatGeoSelection, isInView, maxZoom, panView, parseCoordinates, pointInView,
   project, unproject, worldView, zoomView,
-} from './geoMap'
-import type { GeoFormat, MapPoint, MapView } from './geoMap'
-import { landPath, populatedPlaces } from './geoMapData'
+} from '../utils/geoMap'
+import type { GeoFormat, MapPoint, MapView } from '../utils/geoMap'
+import { landPath, populatedPlaces } from '../assets/geoMapData'
 
 const props = defineProps<{ disabled?: boolean }>()
 const emit = defineEmits<{ select: [value: string] }>()

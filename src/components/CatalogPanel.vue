@@ -2,8 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import type { CollapseModelValue, UploadFile, UploadInstance } from 'element-plus'
 import { Check, CollectionTag, Delete, Download, Edit, Operation, Plus, RefreshRight, Search, Setting, Sort, Upload } from '@element-plus/icons-vue'
-import { bridge } from './bridge'
-import { notify } from './notify'
+import { bridge } from '../services/bridge'
+import { notify } from '../services/notify'
 import FieldEditor, { type Field } from './FieldEditor.vue'
 import GeoPicker from './GeoPicker.vue'
 

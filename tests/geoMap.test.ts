@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import {
   clampView, formatGeoSelection, isInView, panView, parseCoordinates, pointInView,
   project, unproject, worldView, zoomView,
-} from '../src/geoMap.ts'
+} from '../src/utils/geoMap.ts'
 
 test('projects WGS84 coordinates onto a north-up, 360 by 180 map', () => {
   assert.deepEqual(project({ latitude: 90, longitude: -180 }), { x: 0, y: 0 })

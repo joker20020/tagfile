@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { ArrowLeft, Close, Document, Folder, Link, Plus, Refresh, RefreshLeft, TopRight, Upload } from '@element-plus/icons-vue'
-import { bridge } from './bridge'
-import { notify } from './notify'
+import { bridge } from '../services/bridge'
+import { notify } from '../services/notify'
 
 interface ExternalEntry { path: string; name: string; directory: boolean; size: number }
 interface BrowsePage { name: string; entries: ExternalEntry[]; total: number; nextOffset: number | null; skipped: string[]; offline: boolean }

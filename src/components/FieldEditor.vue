@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Check, Document, Plus, Search } from '@element-plus/icons-vue'
-import { bridge } from './bridge'
-import { notify } from './notify'
+import { bridge } from '../services/bridge'
+import { notify } from '../services/notify'
 
 export interface Field { id?: string; name: string; type: string; options: string[]; archived?: boolean }
 

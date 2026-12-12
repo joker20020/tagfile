@@ -119,6 +119,7 @@ body { margin: 0; overflow: hidden; }
 .pane-heading .el-button + .el-button, .pane-controls .el-button + .el-button { margin-left: 0; }
 .pane-controls .el-input { flex: 1; min-width: 50px; }
 .pane-content { flex: 1; min-height: 0; overflow: hidden; }
+.pane-empty { flex: 1; min-height: 0; }
 .pane-content .el-table__cell { padding-block: 3px; }
 .pane-content .el-table .cell { padding-inline: 6px; }
 .pane-grid { row-gap: 8px; }

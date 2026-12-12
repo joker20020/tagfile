@@ -157,10 +157,19 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path):
         assert resize(main.hwnd, None, 0, 0, round(1260 * scale), round(810 * scale), 0x0006)
         host.wait(lambda: main.evaluate('innerWidth > 1090'), "wide WebView viewport")
         assert visible('[data-pane="left"]') and visible('[data-pane="right"]')
-        for route, panel in (('devices', '.sync-view'), ('ai', '.ai-view'), ('jobs', '.job-panel')):
+        for route, panel in (('devices', '.sync-view'), ('ai', '.ai-view'), ('jobs', '.job-panel'),
+                             ('workspaces', '[aria-label="工作空间管理"]'), ('settings', '.settings-page')):
             click(f'[data-view="{route}"]')
             host.wait(lambda: visible(panel), f"tool view {panel}")
             assert not visible('.file-view')
+        click('.settings-page input[value="light"]')
+        host.wait(lambda: main.evaluate('localStorage.getItem("tagfile-theme") === "light"'), "explicit light theme")
+        click('.settings-page input[value="dark"]')
+        host.wait(lambda: main.evaluate('document.documentElement.classList.contains("dark")'), "dark settings theme")
+        click('.settings-page input[value="system"]')
+        host.wait(lambda: main.evaluate('localStorage.getItem("tagfile-theme") === "system"'), "system theme saved")
+        assert main.evaluate('document.documentElement.classList.contains("dark") === matchMedia("(prefers-color-scheme: dark)").matches')
+        click('.settings-page input[value="light"]')
         main.evaluate("window.dispatchEvent(new KeyboardEvent('keydown', {key: 'f', ctrlKey: true})); null")
         host.wait(lambda: main.evaluate('document.activeElement?.id === "file-search-left"'), "search keyboard shortcut")
         assert visible('.file-view')
@@ -180,3 +189,10 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path):
                       "narrow file layout settles without horizontal overflow")
         except TimeoutError:
             pytest.fail(f"Horizontal overflow after resize: {main.evaluate(dimensions)}")
+        click('[data-view="workspaces"]')
+        host.wait(lambda: visible('.workspace-settings-row'), "registered workspace displayed")
+        click('[aria-label="从列表移除 资料"]')
+        host.wait(lambda: visible('.el-message-box'), "remove workspace confirmation")
+        click('.el-message-box__btns .el-button--primary')
+        host.wait(lambda: not visible('.workspace-settings-row'), "workspace removed from registry view")
+        assert (folder / "项目笔记.txt").read_text(encoding="utf-8") == "任务记录"

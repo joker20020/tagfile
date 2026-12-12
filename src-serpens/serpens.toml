@@ -9,3 +9,7 @@ windows = ["main"]
 [app.icon]
 windows = "icons/tagfile.ico"
 linux = "icons/tagfile.png"
+
+[plugins.updater]
+distribution = "serpens-updater"
+enabled = false
