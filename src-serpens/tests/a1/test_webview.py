@@ -8,6 +8,48 @@ import pytest
 from tagfile.app import create_app
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Requires the Windows Shell")
+def test_native_folder_dialog_can_be_cancelled():
+    import ctypes as c
+    from ctypes import wintypes as w
+    from threading import Event, Thread
+    from time import monotonic, sleep
+
+    from tagfile.platform.windows import choose_folder
+
+    if not os.environ.get("SERPENS_WEBVIEW2_LOADER"):
+        pytest.skip("Set SERPENS_WEBVIEW2_LOADER for native desktop tests")
+    user = c.WinDLL("user32")
+    user.FindWindowW.argtypes = (w.LPCWSTR, w.LPCWSTR)
+    user.FindWindowW.restype = w.HWND
+    user.GetWindowThreadProcessId.argtypes = (w.HWND, c.POINTER(w.DWORD))
+    user.PostMessageW.argtypes = (w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+    done = Event()
+    result = []
+
+    def show():
+        try:
+            result.append(choose_folder())
+        except Exception as error:
+            result.append(error)
+        finally:
+            done.set()
+
+    Thread(target=show, daemon=True).start()
+    deadline = monotonic() + 10
+    while not done.is_set() and monotonic() < deadline:
+        window = user.FindWindowW("#32770", "选择 Tagfile 工作空间")
+        if window:
+            owner = w.DWORD()
+            user.GetWindowThreadProcessId(window, c.byref(owner))
+            if owner.value == os.getpid():
+                assert user.PostMessageW(window, 0x0010, 0, 0)  # WM_CLOSE
+                break
+        sleep(0.05)
+    assert done.wait(5), "Native folder dialog did not close"
+    assert result == [None]
+
+
 @pytest.mark.parametrize("mode", ["brownfield", "isolation"])
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
 def test_vue_folder_selection_and_reload(mode, tmp_path):
