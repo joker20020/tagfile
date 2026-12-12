@@ -1,9 +1,20 @@
-from datetime import date
-from math import isfinite
+from hashlib import sha256
+from json import dumps
 from pathlib import PurePosixPath
-from uuid import uuid4
+from uuid import UUID, uuid4, uuid5
 
 from ..workspace.records import read_json, write_json
+from .field_values import FIELD_TYPES, OPTION_TYPES, convert_field_value, valid_field_value
+
+
+def _field_owners(fields):
+    owners = {field["name"]: field for field in fields}
+    for field in fields:
+        owners.setdefault(field["id"], field)
+    for field in fields:
+        for alias in field.get("aliases", []):
+            owners.setdefault(alias, field)
+    return owners
 
 
 class Catalog:
@@ -45,6 +56,16 @@ class Catalog:
         data["collectMax"] = min(1000, max(0, int(maximum)))
         return self._save(data)
 
+    def tag_preferences(self, color, text_color, drag_order):
+        from re import fullmatch
+
+        if (not isinstance(color, str) or not isinstance(text_color, str)
+                or not fullmatch(r"#[\da-fA-F]{6}", color) or not fullmatch(r"#[\da-fA-F]{6}", text_color)
+                or type(drag_order) is not bool):
+            raise ValueError("标签库显示偏好无效")
+        return self._save({**self.read(), "defaultColor": color,
+                           "defaultTextColor": text_color, "dragOrder": drag_order})
+
     def collect(self, tags):
         data = self.read()
         maximum = data.get("collectMax", 0)
@@ -73,51 +94,136 @@ class Catalog:
         return self._save({**self.read(), "groups": groups})
 
     def define_field(self, definition):
-        fields = self.read()
-        name = definition["name"].strip()
-        kind = definition["type"]
-        if not name or kind not in {"text", "number", "bool", "date", "enum", "multi"}:
+        data = self.read()
+        old, value = self._field_definition(data, definition)
+        if old and (old["type"] != value["type"] or (
+            old["type"] in OPTION_TYPES and not set(old["options"]).issubset(value["options"])
+        )):
+            raise ValueError("字段类型或可用选项已变更，请先预览并确认")
+        return self._save_field(data, old, value)
+
+    def _field_definition(self, data, definition):
+        name = definition.get("name")
+        kind = definition.get("type")
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 128:
             raise ValueError("无效的字段名称或类型")
-        old = next((item for item in fields["fields"] if item["id"] == definition.get("id") or item["name"] == name), None)
-        if any(item["name"] == name and item is not old for item in fields["fields"]):
-            raise ValueError("字段名称已被使用")
+        if not isinstance(kind, str) or kind not in FIELD_TYPES:
+            raise ValueError("无效的字段名称或类型")
+        name = name.strip()
+        identity = definition.get("id")
+        if identity is not None:
+            old = next((item for item in data["fields"] if item["id"] == identity), None)
+            if old is None:
+                raise ValueError("字段已不存在，请刷新后重试")
+        else:
+            old = next((item for item in data["fields"] if item["name"] == name), None)
+        owner = _field_owners(data["fields"]).get(name)
+        if owner is not None and owner is not old:
+            raise ValueError("字段名称已被使用或保留为其他字段的旧名")
         options = definition.get("options", [])
         if not isinstance(options, list) or any(not isinstance(value, str) or not value for value in options):
             raise ValueError("字段选项无效")
         value = {"id": old["id"] if old else str(uuid4()), "name": name, "type": kind,
                  "options": list(dict.fromkeys(options)), "archived": bool(definition.get("archived"))}
         if old:
-            value["aliases"] = list(dict.fromkeys([*old.get("aliases", []), old["name"]]))
-        fields["fields"] = [item for item in fields["fields"] if item is not old] + [value]
-        self._save(fields)
+            aliases = dict.fromkeys([*old.get("aliases", []), old["name"]])
+            aliases.pop(name, None)
+            if aliases:
+                value["aliases"] = list(aliases)
+        return old, value
+
+    def _save_field(self, data, old, value):
+        if old == value:
+            return value
+        if old:
+            data["fields"] = [value if item is old else item for item in data["fields"]]
+        else:
+            data["fields"].append(value)
+        self._save(data)
         return value
 
+    def _field_change(self, store, data, definition):
+        old, value = self._field_definition(data, definition)
+        if old is None:
+            raise ValueError("请选择现有字段进行预览")
+        owners = _field_owners(data["fields"])
+        keys = dict.fromkeys([old["name"], old["id"], *old.get("aliases", []), value["name"]])
+        keys = [key for key in keys if owners.get(key, old) is old]
+        entries, conversions, revisions = [], [], []
+        counts = {"converted": 0, "unchanged": 0, "failed": 0}
+        metadata = store._metadata(store._internal)
+        for entry in sorted(metadata.values(), key=lambda row: (row["path"].casefold(), row["path"], row["id"])):
+            if entry.get("deleted"):
+                continue
+            fields = entry.get("fields", {})
+            originals = {key: fields[key] for key in keys if key in fields}
+            if not originals:
+                continue
+            key, original = next(iter(originals.items()))
+            row = {"entryId": entry["id"], "path": entry["path"], "oldValue": original}
+            revisions.append((entry["id"], entry["revision"], originals))
+            if len(originals) > 1:
+                row.update(status="failed", reason="同一条目存在多个名称下的旧值", oldValue=originals)
+            else:
+                try:
+                    converted = convert_field_value(value, original)
+                except ValueError as error:
+                    row.update(status="failed", reason=str(error))
+                else:
+                    status = "unchanged" if converted is original else "converted"
+                    row.update(status=status, newValue=converted)
+                    if status == "converted":
+                        conversions.append((entry, key, converted))
+            counts[row["status"]] += 1
+            entries.append(row)
+        snapshot = [store.workspace_id, str(store.root), old, value, entries, revisions]
+        token = sha256(dumps(snapshot, ensure_ascii=True, sort_keys=True).encode("ascii")).hexdigest()
+        preview = {"token": token, "oldType": old["type"], "newType": value["type"],
+                   "total": len(entries), **counts, "entries": entries}
+        return old, value, preview, conversions
+
+    def preview_field_change(self, store, definition):
+        with store._lock:
+            if self.path != store.catalog.path:
+                raise ValueError("工作空间已改变，请重新预览")
+            _, _, preview, _ = self._field_change(store, self.read(), definition)
+            return preview
+
+    def confirm_field_change(self, store, definition, token):
+        with store._lock:
+            if self.path != store.catalog.path:
+                raise ValueError("工作空间已改变，请重新预览")
+            data = self.read()
+            old, value, preview, conversions = self._field_change(store, data, definition)
+            if token != preview["token"]:
+                raise ValueError("字段或条目已变更，请重新预览后确认")
+            # Publish the definition only after the entry history has been written. A fresh
+            # preview after interruption classifies any already converted entries as unchanged.
+            for entry, key, converted in conversions:
+                operation = str(uuid5(UUID(store.workspace_id), f"field-change:{store.actor}:{token}:{entry['id']}"))
+                store.record({**entry, "fields": {**entry["fields"], key: converted}},
+                             {"fieldMigration": value["id"]}, operation, entry)
+            return self._save_field(data, old, value)
+
     def validate_field(self, name, value):
-        definition = next((row for row in self.read()["fields"] if row["name"] == name or row["id"] == name), None)
+        definition = _field_owners(self.read()["fields"]).get(name)
         if definition is None:
             if not isinstance(value, str) or len(value) > 4096:
                 raise ValueError("未定义字段仅接受文本")
             return name
         if definition["archived"]:
             raise ValueError("字段已归档")
-        kind, options = definition["type"], definition["options"]
-        valid = {
-            "text": lambda: isinstance(value, str) and len(value) <= 4096,
-            "number": lambda: type(value) in {float, int} and isfinite(value),
-            "bool": lambda: type(value) is bool,
-            "date": lambda: isinstance(value, str) and date.fromisoformat(value) is not None,
-            "enum": lambda: isinstance(value, str) and value in options,
-            "multi": lambda: isinstance(value, list) and all(isinstance(item, str) and item in options for item in value),
-        }
-        if not valid[kind]():
+        if not valid_field_value(definition, value):
             raise ValueError("字段值不符合类型或选项")
         return definition["name"]
 
     def display_fields(self, values):
         result = values.copy()
-        for definition in self.read()["fields"]:
+        definitions = self.read()["fields"]
+        owners = _field_owners(definitions)
+        for definition in definitions:
             name = definition["name"]
-            for alias in definition.get("aliases", []):
-                if alias != name and alias in result:
-                    result.setdefault(name, result.pop(alias))
+            for alias in [*definition.get("aliases", []), definition["id"]]:
+                if name not in result and alias in result and owners.get(alias) is definition:
+                    result[name] = result.pop(alias)
         return result

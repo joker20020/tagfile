@@ -200,8 +200,9 @@ class WorkspaceStore:
         name = name.strip()
         if not name or len(name) > 128:
             raise ValueError("字段名称或值超出长度限制。")
-        name = self.catalog.validate_field(name, value)
-        return self._commit(entry_id, operation_id, expected, {"field": name, "value": value}, source=source)
+        with self._lock:
+            name = self.catalog.validate_field(name, value)
+            return self._commit(entry_id, operation_id, expected, {"field": name, "value": value}, source=source)
 
     def remember(self, identity, path):
         with closing(self._connect()) as index, index:

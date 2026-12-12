@@ -325,7 +325,7 @@ onUnmounted(() => { void removeSubscription?.() })
         </ul>
       </template>
       <CatalogPanel v-if="active?.available" :key="active.id" :workspace-id="active.id" :directory="directory" :used-tags="usedTags"
-                    @query="search" @tag="value => bulk({ tag: value })" @fields="value => fields = value" />
+                    @query="search" @tag="value => bulk({ tag: value })" @fields="value => fields = value" @changed="run(load)" />
     </aside>
     <section class="browser" aria-label="文件">
       <DevicePanel v-if="panel === 'devices'" :workspace-id="active?.id ?? ''" :directory="directory"

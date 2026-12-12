@@ -1,18 +1,22 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { bridge } from './bridge'
+import FieldEditor, { type Field } from './FieldEditor.vue'
+import GeoPicker from './GeoPicker.vue'
 
 interface Tag { title: string; color?: string; textcolor?: string; description?: string }
-interface Group { uuid?: string; title: string; color?: string; children: Tag[] }
-export interface Field { id?: string; name: string; type: string; options: string[]; archived?: boolean }
+interface Group { uuid?: string; title: string; color?: string; textcolor?: string; children: Tag[] }
+export type { Field } from './FieldEditor.vue'
 interface Catalog { mode: string; delimiter: string; prefix: string; groups: Group[]; fields: Field[];
-  personalGroups: Group[]; locationGroups: Group[]; collectMax?: number }
+  personalGroups: Group[]; locationGroups: Group[]; collectMax?: number;
+  defaultColor?: string; defaultTextColor?: string; dragOrder?: boolean }
 
 const props = defineProps<{ workspaceId: string; directory: string; usedTags: string[] }>()
 const emit = defineEmits<{
   query: [value: string]
   tag: [value: string]
   fields: [value: Field[]]
+  changed: []
 }>()
 const catalog = ref<Catalog | null>(null)
 const groupName = ref('')
@@ -22,12 +26,14 @@ const smart = ref('today')
 const smartValue = ref('')
 const error = ref('')
 const exported = ref('')
-const field = ref<Field>({ name: '', type: 'text', options: [] })
-const options = ref('')
 const busy = ref(false)
 const personal = ref(false)
 const locationFormat = ref(false)
 const groups = computed(() => (personal.value ? catalog.value?.personalGroups : catalog.value?.groups) ?? [])
+const defaultColor = ref('#dbe7fb')
+const defaultTextColor = ref('#202638')
+const dragOrder = ref(true)
+const reorderType = 'application/x-tagfile-library-position'
 
 async function request<T>(command: string, args: Record<string, unknown> = {}) {
   return bridge.invoke<T>(command, { scope: 'active', workspaceId: props.workspaceId, ...args })
@@ -43,6 +49,9 @@ async function evaluate(work: () => Promise<void>) {
 
 function apply(data: Catalog) {
   catalog.value = data
+  defaultColor.value = data.defaultColor ?? '#dbe7fb'
+  defaultTextColor.value = data.defaultTextColor ?? '#202638'
+  dragOrder.value = data.dragOrder ?? true
   emit('fields', data.fields)
 }
 
@@ -71,7 +80,8 @@ function addTags(group: Group, names = tagNames.value.split(/[,，]/)) {
   const titles = new Set(group.children.map(item => item.title))
   for (const title of names.map(name => name.trim()).filter(Boolean)) {
     if (!titles.has(title)) {
-      group.children.push({ title, color: '#dbe7fb', textcolor: '#202638', description: '' })
+      group.children.push({ title, color: group.color || defaultColor.value,
+        textcolor: group.textcolor || defaultTextColor.value, description: '' })
       titles.add(title)
     }
   }
@@ -87,13 +97,39 @@ function move<T>(rows: T[], from: number, by: number) {
   saveGroups()
 }
 
-function selectField(definition: Field) {
-  field.value = { ...definition }
-  options.value = definition.options.join(', ')
+function dragLibrary(event: DragEvent, group: number, tag?: number) {
+  if (tag !== undefined) event.dataTransfer?.setData('application/x-tagfile-tag', groups.value[group].children[tag].title)
+  if (editing.value && dragOrder.value) {
+    event.dataTransfer?.setData(reorderType, JSON.stringify({ group, tag, personal: personal.value }))
+  }
 }
 
-function saveField() {
-  return save('field', { ...field.value, options: options.value.split(/[,，]/).map(s => s.trim()).filter(Boolean) })
+function dropLibrary(event: DragEvent, group: number, tag?: number) {
+  const raw = event.dataTransfer?.getData(reorderType)
+  if (!raw || !editing.value || !dragOrder.value) return
+  let source: { group: number; tag?: number; personal: boolean }
+  try { source = JSON.parse(raw) }
+  catch { return }
+  if (source.personal !== personal.value || !Number.isInteger(source.group)) return
+  const from = groups.value[source.group]
+  const into = groups.value[group]
+  if (!from || !into) return
+  if (source.tag === undefined) {
+    if (group === source.group) return
+    groups.value.splice(source.group, 1)
+    groups.value.splice(group, 0, from)
+  } else {
+    const moving = from.children[source.tag]
+    if (!moving || (from === into && source.tag === tag) ||
+        (from !== into && into.children.some(item => item.title === moving.title))) return
+    from.children.splice(source.tag, 1)
+    into.children.splice(tag ?? into.children.length, 0, moving)
+  }
+  saveGroups()
+}
+
+function savePreferences() {
+  return save('tagPreferences', { defaultColor: defaultColor.value, defaultTextColor: defaultTextColor.value, dragOrder: dragOrder.value })
 }
 
 async function importLibrary(event: Event) {
@@ -110,9 +146,9 @@ async function importLibrary(event: Event) {
   input.value = ''
 }
 
-async function addSmart() {
+async function addSmart(kind = smart.value, value = smartValue.value) {
   await evaluate(async () => {
-    const result = await request<{ tag: string }>('catalog.smart', { kind: smart.value, value: smartValue.value })
+    const result = await request<{ tag: string }>('catalog.smart', { kind, value })
     emit('tag', result.tag)
   })
 }
@@ -144,17 +180,23 @@ function presets() {
     <label><input v-model="personal" type="checkbox">查看个人标签库</label>
     <button class="secondary" @click="emit('query', 'tag:untagged')">未标记</button>
     <details v-for="(group, i) in groups" :key="group.uuid ?? i" open>
-      <summary>{{ group.title }}</summary>
+      <summary :draggable="editing && dragOrder" @dragstart="dragLibrary($event, i)"
+               @dragover.prevent @drop.stop.prevent="dropLibrary($event, i)">{{ group.title }}</summary>
       <div class="tag-list">
-        <button v-for="item in group.children" :key="item.title" class="chip"
+        <button v-for="(item, index) in group.children" :key="item.title" class="chip"
                 :title="item.description || item.title" draggable="true"
-                @dragstart="$event.dataTransfer?.setData('application/x-tagfile-tag', item.title)"
+                :style="{ backgroundColor: item.color || group.color || defaultColor, color: item.textcolor || group.textcolor || defaultTextColor }"
+                @dragstart="dragLibrary($event, i, index)" @dragover.prevent @drop.stop.prevent="dropLibrary($event, i, index)"
                 @click="emit('query', JSON.stringify('+' + item.title))"
                 @dblclick="emit('tag', item.title)">{{ item.title }}</button>
       </div>
       <button v-if="group.children.length" class="secondary" @click="searchAny(group)">匹配本组标签</button>
       <template v-if="editing">
         <input v-model="group.title" aria-label="标签组名称" @change="saveGroups">
+        <label>组默认背景 <input type="color" :value="group.color || defaultColor"
+                            @change="group.color = ($event.target as HTMLInputElement).value; saveGroups()"></label>
+        <label>组默认文字 <input type="color" :value="group.textcolor || defaultTextColor"
+                            @change="group.textcolor = ($event.target as HTMLInputElement).value; saveGroups()"></label>
         <div class="inline-controls">
           <button :disabled="i === 0" @click="move(groups, i, -1)">上移</button>
           <button :disabled="i === groups.length - 1" @click="move(groups, i, 1)">下移</button>
@@ -187,7 +229,7 @@ function presets() {
     </details>
 
     <details><summary>智能标签</summary>
-      <form @submit.prevent="addSmart">
+      <form @submit.prevent="addSmart()">
         <select v-model="smart" aria-label="智能标签类型">
           <option value="today">今天</option><option value="now">现在</option><option value="yesterday">昨天</option>
           <option value="tomorrow">明天</option><option value="month">本月</option><option value="year">今年</option>
@@ -195,9 +237,9 @@ function presets() {
         </select>
         <input v-if="smart === 'custom'" v-model="smartValue" aria-label="指定日期或时间" placeholder="2026-12-12">
         <input v-if="smart === 'range'" v-model="smartValue" aria-label="日期范围" placeholder="2026-01/2026-12">
-        <input v-if="smart === 'geo'" v-model="smartValue" aria-label="经纬度与格式" placeholder="31.2,121.5,PlusCode">
-        <button :disabled="busy">应用到所选条目</button>
+        <button v-if="smart !== 'geo'" :disabled="busy">应用到所选条目</button>
       </form>
+      <GeoPicker v-if="smart === 'geo'" :disabled="busy" @select="value => addSmart('geo', value)" />
     </details>
 
     <template v-if="editing">
@@ -216,22 +258,11 @@ function presets() {
           <button>保存格式</button>
         </form>
         <label>自动收集上限 <input v-model.number="catalog.collectMax" type="number" min="0" max="1000" @change="save('collect', { maximum: catalog.collectMax })"></label>
+        <label><input v-model="dragOrder" type="checkbox" @change="savePreferences">启用拖动排序</label>
+        <label>默认背景 <input v-model="defaultColor" type="color" @change="savePreferences"></label>
+        <label>默认文字 <input v-model="defaultTextColor" type="color" @change="savePreferences"></label>
       </details>
-      <details><summary>自定义字段定义</summary>
-        <button v-for="definition in catalog.fields" :key="definition.id" class="secondary"
-                @click="selectField(definition)">{{ definition.name }}{{ definition.archived ? '（已归档）' : '' }}</button>
-        <button class="secondary" @click="selectField({ name: '', type: 'text', options: [] })">新建字段</button>
-        <form @submit.prevent="saveField">
-          <input v-model="field.name" aria-label="字段名" placeholder="字段名" required>
-          <select v-model="field.type" aria-label="字段类型">
-            <option value="text">文本</option><option value="number">数字</option><option value="bool">布尔</option>
-            <option value="date">日期</option><option value="enum">枚举</option><option value="multi">多选</option>
-          </select>
-          <input v-if="['enum', 'multi'].includes(field.type)" v-model="options" aria-label="字段选项" placeholder="逗号隔开选项">
-          <label><input v-model="field.archived" type="checkbox">归档</label>
-          <button :disabled="busy">保存字段</button>
-        </form>
-      </details>
+      <FieldEditor :workspace-id="workspaceId" :fields="catalog.fields" @saved="refresh(); emit('changed')" />
     </template>
   </section>
 </template>

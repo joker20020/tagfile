@@ -66,11 +66,26 @@ def register_local(command, require_workspace, jobs, pick_external, device_dir):
                     personal.groups(values["groups"])
             elif action == "collect":
                 catalog.collection(values["maximum"])
+            elif action == "tagPreferences":
+                catalog.tag_preferences(values["defaultColor"], values["defaultTextColor"], values["dragOrder"])
             elif action == "field":
                 catalog.define_field(values)
             else:
                 raise ValueError("未知的标签库操作")
             return catalog_view(catalog, directory, store)
+
+    @command("catalog.fieldPreview", "workspace:read", workspaceId=str, definition=dict)
+    def field_preview(*, scope, workspaceId, definition, context):
+        store = require_workspace(context, workspaceId)
+        return store.catalog.preview_field_change(store, definition)
+
+    @command("catalog.fieldConfirm", "workspace:edit", workspaceId=str, definition=dict, token=str)
+    def field_confirm(*, scope, workspaceId, definition, token, context):
+        store = require_workspace(context, workspaceId)
+        with store._lock:
+            catalog = store.catalog
+            catalog.confirm_field_change(store, definition, token)
+            return catalog_view(catalog)
 
     @command("catalog.smart", "workspace:read", workspaceId=str, kind=str, value=str)
     def smart(*, scope, workspaceId, kind, value, context):
