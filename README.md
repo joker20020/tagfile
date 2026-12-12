@@ -1,39 +1,64 @@
 # Tagfile
 
-Tagfile 是基于 Serpens、WebView2 和 Vue 3 的 Windows 文件管理器。应用支持多个文件夹工作空间、标签库、自定义字段、外部链接、设备同步和 AgentScope 2.0 文件分析。
+Tagfile 是一款面向 Windows 11 x64 的桌面文件管理器。打开任意文件夹作为工作空间，用标签和自定义字段整理文件，再按需同步到自己的其他设备。应用可以连接你选择的文本或多模态模型，生成标签和字段建议。
 
-## 在 Windows 上运行
+**当前版本为 0.3.0。** Windows 单机回归和两种安装包的升级验收已通过。Windows 双机、真实模型端点和 Ubuntu 桌面仍待实测。具体结果见[分阶段验收记录](docs/superpowers/plans/2026-12-12-tagfile-implementation.md)。
 
-将 Serpens 和 Tagfile 仓库放在同一父目录下。当前宿主接口按 Serpens 提交 `1ce2f87` 验证。需要 CPython 3.12 x64、uv、Node.js、WebView2 Evergreen Runtime 和 WebView2 SDK 的 x64 Loader。
+## 主要功能
+
+- **多工作空间**。每个空间对应一个真实文件夹。可独立浏览、搜索和切换，也可主动跨空间查询。
+- **标签与搜索**。个人和共享标签库、批量打标、组合查询、日期和地理标签。支持 TagSpaces 文件名标签与 `.ts` 伴随文件，地理标签支持离线地图选点、Plus Code 和 MGRS。
+- **自定义字段**。可为文件设置截止日期、状态和完成标记。支持文本、数字、布尔、日期、枚举和多选。更改字段类型前可预览结果，无法转换的值会保留。
+- **外部链接**。可以引用空间外的文件和目录，按需展开目录和预览文件。仅共享链接时同步链接描述及元数据，迁入空间后可同步正文。
+- **设备同步**。Tagfile 自研的点对点同步支持按空间授权、按目录选择性下载、分块增量、断点续传和离线冲突处理。删除记录满足保留期和成员确认后自动清理，撤权设备重新获邀时从检查点恢复。
+- **AI 文件理解**。通过 AgentScope 2.0 连接 Chat Completions 兼容端点，分析文本、图片及 PDF。生成的建议默认逐项审阅，可对授权目录开启自动写入。
+
+## 从源码运行
+
+需要 Windows 11 x64、标准 CPython 3.12 x64、[uv](https://docs.astral.sh/uv/)、Node.js 24（已验证版本）、WebView2 Evergreen Runtime，以及 WebView2 SDK 的 x64 `WebView2Loader.dll`。打包还需要 NSIS。
+
+在同一个父目录下克隆 [Serpens](https://github.com/joker20020/serpens) 和 Tagfile。Tagfile 0.3.0 使用 Serpens 提交 `1ce2f87` 验证。已克隆仓库时，可从 `npm ci` 开始。
 
 ```powershell
+git clone https://github.com/joker20020/serpens.git
+git -C serpens checkout 1ce2f879282890bec3bef724fd04a84a0888bfbe
+git clone https://github.com/joker20020/tagfile.git
+Set-Location tagfile
 npm.cmd --prefix desktop ci
 ./scripts/build-ui.ps1
 Set-Location src-serpens
-uv sync --locked
+uv sync --locked --python 3.12
 $env:SERPENS_WEBVIEW2_LOADER = 'C:\path\to\WebView2Loader.dll'
 uv run --locked python -m serpens doctor
 uv run --locked python -m serpens dev
 ```
 
-前端产物由构建脚本写入 `src-serpens/brownfield/` 和 `src-serpens/isolation/`。开发环境和生成的资源均由 Git 忽略。
+将 `C:\path\to\WebView2Loader.dll` 替换为本机 Loader 路径。运行后，在窗口中打开一个本地文件夹即可建立工作空间。前端构建脚本会同时生成 Brownfield 和 Isolation 两种 IPC 模式的资源。
 
-## 测试与打包
+## 开始使用
 
-在 `src-serpens/` 中执行。设置了 Loader 且已构建前端时，pytest 会在真实 WebView2 中运行两种 IPC 模式的窗口用例。用例以固定目录验证选择和恢复，并单独打开并取消真实 Windows 文件夹对话框。生成安装包时，使用标准 Windows CPython 建立项目的 uv 环境。Serpens 从基础解释器目录收集 DLL，Conda 将部分 DLL 放在另一目录。
+1. **管理外部文件**。在工作空间加入链接，在详情面板展开目录或将子项添加为单独链接。迁入前可预览文件数、容量和跳过项。迁入成功后默认保留外部原件，也可以复核两份内容后将原件移入同卷恢复目录。
+2. **共享工作空间**。在“设备”中启动监听并在两端核对指纹和证书，然后共享当前空间。接收方选择本地目录，设置哪些子目录需要下载正文。0.3.0 要求两端均支持协议 1.1。删除记录默认保留 30 天，经所有在册设备确认后才会回收。被撤权的设备重新获邀时，选择新的空目录完成引导。
+3. **生成标签与字段建议**。在“AI”中配置文本和多模态模型，选中文件后查看将发送给端点的内容，发起分析并逐项采纳、编辑或拒绝建议。目录后台分析与自动写入按设备和工作空间授权。
+
+## 测试与构建安装包
+
+在 `src-serpens/` 中执行。构建前端并设置 Loader 后，pytest 会在真实 WebView2 中运行窗口用例。官方 TagSpaces CLI 往返测试需额外将 `TAGSPACES_CLI_JS` 指向 `@tagspaces/shell` 的 `bin/cli.js`。
 
 ```powershell
-uv run --locked pytest -q
+uv run --locked pytest -q -rs
+node --test ../desktop/tests/geoMap.test.ts
 $env:SERPENS_MAKENSIS = 'C:\path\to\makensis.exe'
-uv run --locked python -m serpens build --format installer --output ../.artifacts/dist
+uv run --locked python -m serpens build --mode brownfield --format installer --output ../.artifacts/dist
+uv run --locked python -m serpens build --mode isolation --format installer --output ../.artifacts/dist
 ```
 
-## 使用设备同步与 AI
+安装器输出到 `.artifacts/dist/`。0.3.0 的本机验收通过 84 项 Python 测试和 4 项地图测试。Brownfield 和 Isolation 均通过 0.2.0 升级到 0.3.0、安装版自检、失败重装保护和卸载验证。
 
-- 在“设备”中启动监听，在两端核对并录入对方的设备指纹和证书，再授权共享当前空间。接收方选择本地文件夹加入，可设定每个目录是否下载正文。同步前只读取已加入空间及已获授权的内容。
-- 0.3.0 的设备同步要求两端均支持 Tagfile 同步协议 1.1。删除记录默认保留 30 天，且需所有在册设备签名确认后才会回收。被撤权设备重新获邀后，应选一个新的空目录加入。完成检查点同步后才能上传本地修改，旧目录可用于查看和手动取回文件。
-- 在“AI”中分别设置文本与多模态模型端点。分析前可以查看将使用的文字、图像和模型，分析后逐项采纳、编辑或拒绝建议。目录后台分析与自动写入由各设备按空间授权。
+## 代码与文档
 
-外部目录可在文件详情中展开，也可以将选中的子项添加为单独链接。迁入前可查看文件数、字节数和跳过项。迁入成功后默认保留外部原件。复核源和已迁入副本后，可以选择将原件移入同卷恢复目录。
+- [`desktop/`](desktop/) 包含 Vue 3、TypeScript 和 Vite 前端。
+- [`src-serpens/tagfile/`](src-serpens/tagfile/) 包含 Serpens 应用入口、Python 文件管理、SQLite 索引、同步和 AgentScope 集成。
+- [`src-serpens/tests/`](src-serpens/tests/) 包含宿主、业务、协议和可移植性测试。
 
 [架构设计](docs/architecture.md) · [分阶段实施计划](docs/superpowers/plans/2026-12-12-tagfile-implementation.md) · [Windows 验收驱动](scripts/accept-windows.ps1) · [Ubuntu 实机复跑说明](src-serpens/tests/portability/README.md)
