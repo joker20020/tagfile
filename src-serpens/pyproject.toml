@@ -1,0 +1,15 @@
+[project]
+name = "tagfile"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["serpens"]
+
+[dependency-groups]
+dev = ["pytest>=9"]
+
+[tool.uv.sources]
+serpens = { path = "../../serpens" }
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

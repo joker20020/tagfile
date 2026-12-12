@@ -1,0 +1,20 @@
+[[capabilities]]
+windows = ["main"]
+platforms = ["windows"]
+origin = "app"
+
+[[capabilities.grants]]
+permission = "workspace:choose"
+allow = ["open"]
+
+[[capabilities.grants]]
+permission = "workspace:read"
+allow = ["active"]
+
+[[capabilities.grants]]
+permission = "workspace:edit"
+allow = ["active"]
+
+[[capabilities.grants]]
+permission = "workspace:open"
+allow = ["active"]

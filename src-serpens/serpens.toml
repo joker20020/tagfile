@@ -1,0 +1,6 @@
+[app]
+id = "tagfile"
+version = "0.1.0"
+entry = "tagfile.app:create_app"
+verify = "tagfile.verify:verify"
+windows = ["main"]

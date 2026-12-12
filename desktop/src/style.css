@@ -1,0 +1,50 @@
+:root {
+  font-family: Inter, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  color: #202638;
+  background: #f6f7fa;
+}
+body { margin: 0; }
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.7rem 1.25rem;
+  background: #202638;
+  color: white;
+}
+h1 { margin: 0; font-size: 1rem; }
+main { display: grid; grid-template-columns: 14rem minmax(18rem, 1fr) auto; min-height: calc(100vh - 3.9rem); }
+h2 { font-size: 1rem; overflow-wrap: anywhere; }
+h3 { font-size: 0.9rem; }
+ul { list-style: none; margin: 0; padding: 0; }
+small { display: block; color: #526079; overflow-wrap: anywhere; }
+form, .toolbar, footer { display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center; }
+input { max-width: 100%; color: inherit; font: inherit; padding: 0.4rem; border: 1px solid #adb8cc; border-radius: 0.3rem; }
+.sidebar, .browser, .details { padding: 1rem; }
+.sidebar { background: #e9edf4; }
+.details { width: min(18vw, 15rem); min-width: 10rem; background: white; border-left: 1px solid #d8dfec; }
+.sidebar li button, .entries li button {
+  width: 100%;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.sidebar li button[aria-current], .entries li button[aria-pressed="true"] { background: #dbe7fb; }
+.entries { margin-block: 1rem; }
+.entries.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.35rem; }
+.entries.grid button { min-height: 4.25rem; border: 1px solid #d8dfec; background: white; }
+.secondary, .chip { background: #e2e9f5; color: #253b5e; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }
+dd { margin-inline-start: 0; overflow-wrap: anywhere; }
+button {
+  font: inherit;
+  padding: 0.45rem 0.8rem;
+  background: #304f8c;
+  color: white;
+  border: 1px solid transparent;
+  border-radius: 0.35rem;
+}
+button:disabled { opacity: 0.55; }
+button:focus-visible { outline: 2px solid #6391ef; outline-offset: 3px; }

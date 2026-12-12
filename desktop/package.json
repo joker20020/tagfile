@@ -1,0 +1,17 @@
+{
+  "name": "tagfile-desktop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vue-tsc --noEmit && vite build --mode brownfield && vite build --mode isolation"
+  },
+  "dependencies": {
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.0",
+    "typescript": "~5.9.3",
+    "vite": "7.2.2",
+    "vue-tsc": "^3.1.0"
+  }
+}
