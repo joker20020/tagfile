@@ -15,6 +15,7 @@ body { margin: 0; overflow: hidden; }
   align-items: stretch;
   flex-shrink: 0;
   box-sizing: border-box;
+  overflow: hidden;
   background: var(--el-bg-color);
   border-right: 1px solid var(--el-border-color);
 }
@@ -35,7 +36,7 @@ body { margin: 0; overflow: hidden; }
   border-inline-end: 0;
 }
 .app-sidebar .el-menu-item.is-active { background: var(--el-color-primary-light-9); }
-.app-sidebar .sidebar-theme { align-self: start; margin: auto 8px 8px; }
+.app-sidebar .sidebar-theme { align-self: center; margin: auto 0 8px; max-width: 100%; }
 
 .app-header {
   display: flex;
@@ -58,7 +59,9 @@ body { margin: 0; overflow: hidden; }
   overflow: hidden;
   padding: 12px;
 }
-.file-view { display: flex; flex: 1; flex-direction: column; min-height: 0; gap: 8px; }
+.file-layout { flex: 1; min-height: 0; }
+.file-layout > .el-splitter-panel { min-height: 0; overflow: hidden; }
+.file-view { display: flex; height: 100%; flex-direction: column; min-height: 0; gap: 8px; }
 .file-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -118,7 +121,26 @@ body { margin: 0; overflow: hidden; }
 
 .details { display: grid; gap: 8px; }
 .details > .el-card { --el-card-padding: 12px; }
-.entry-drawer .el-drawer__header { margin-bottom: 0; }
+.entry-panel {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color);
+  border-radius: var(--el-border-radius-base);
+}
+.entry-panel-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.entry-panel-scroll { flex: 1; min-height: 0; }
+.entry-panel-scroll .details { padding: 8px 10px; }
 .detail-tags { margin-bottom: 8px; max-width: 100%; }
 .detail-tag-form { display: flex; align-items: center; gap: 6px; }
 .detail-tag-form .el-input { flex: 1; min-width: 0; }

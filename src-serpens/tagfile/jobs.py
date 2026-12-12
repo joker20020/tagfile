@@ -91,6 +91,14 @@ class Jobs:
                 running[1].set()
         return self.get(workspace_id, job_id)
 
+    def delete(self, workspace_id, job_id):
+        with self._lock:
+            job = self.get(workspace_id, job_id)
+            if not job or job["status"] not in {"completed", "failed", "cancelled", "interrupted"}:
+                return False
+            self._path(job_id).unlink()
+            return True
+
     def cancel_workspace(self, workspace_id):
         with self._lock:
             for owner, cancellation in self._running.values():

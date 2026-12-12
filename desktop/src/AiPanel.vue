@@ -6,15 +6,16 @@ import { notify } from './notify'
 
 interface Model { endpoint: string; model: string; hasKey: boolean }
 interface Suggestion {
-  id: string; kind: string; key: string; value: unknown; status: string
+  id: string; entryId: string; kind: string; key: string; value: unknown; status: string
   evidence?: { excerpt?: string; page?: number | null; segment?: number | null }
   source?: { model?: string }
 }
 interface Preview { entryId: string; path?: string; model?: string; endpoint?: string; error?: string;
   segments?: { page?: number; segment: number; text: string }[];
   images?: { page?: number; width: number; height: number; data: string }[] }
-const props = defineProps<{ workspaceId: string; entryIds: string[]; directoryId: string | null;
-  targetLabel: string; canBindExternal: boolean }>()
+const props = withDefaults(defineProps<{ workspaceId: string; entryIds?: string[]; directoryId?: string | null;
+  targetLabel?: string; canBindExternal?: boolean; contextual?: boolean; resultsRevision: number }>(),
+  { entryIds: () => [], directoryId: null, targetLabel: '', canBindExternal: false, contextual: false })
 const emit = defineEmits<{ changed: [] }>()
 const settings = ref<Record<string, Model | null>>({})
 const role = ref('text')
@@ -29,6 +30,7 @@ const previews = ref<Preview[]>([])
 const previewToken = ref('')
 const approved = ref(false)
 const suggestions = ref<Suggestion[]>([])
+const previewedIds = ref<string[]>([])
 const editing = ref('')
 const editedValue = ref('')
 const modelSections = ref<string[]>(['model'])
@@ -36,7 +38,12 @@ const permissionSections = ref<string[]>([])
 const previewSections = ref<string[]>([])
 const statuses: Record<string, string> = { pending: '待确认', committed: '已采纳', rejected: '已拒绝', stale: '已过期', undone: '已撤销' }
 const modelCount = computed(() => Object.values(settings.value).filter(Boolean).length)
-const pendingCount = computed(() => suggestions.value.filter(suggestion => suggestion.status === 'pending').length)
+const scopedSuggestions = computed(() => {
+  if (!props.contextual) return suggestions.value
+  const ids = new Set([...props.entryIds, ...previewedIds.value])
+  return suggestions.value.filter(suggestion => ids.has(suggestion.entryId))
+})
+const pendingCount = computed(() => scopedSuggestions.value.filter(suggestion => suggestion.status === 'pending').length)
 
 async function call<T>(action: string, values: Record<string, unknown> = {}, workspace = false) {
   const args = { scope: 'active', action, values, ...(workspace ? { workspaceId: props.workspaceId } : {}) }
@@ -44,6 +51,7 @@ async function call<T>(action: string, values: Record<string, unknown> = {}, wor
 }
 
 async function run(work: () => Promise<void>) {
+  if (busy.value) return
   busy.value = true
   try { await work() }
   catch { notify('error', 'AI 操作未完成。请检查模型能力、凭据、文件状态及授权范围。') }
@@ -61,11 +69,24 @@ async function reload() {
   settings.value = await call<Record<string, Model | null>>('state')
   modelSections.value = modelCount.value ? [] : ['model']
   showModel()
-  if (props.workspaceId) await refresh()
+  if (!props.workspaceId) return
+  if (props.contextual && props.directoryId !== null) {
+    const rules = await call<{
+      directoryId: string; background: boolean; autoWrite: boolean; allowExternal: boolean
+    }[]>('rules', {}, true)
+    const rule = rules.find(item => item.directoryId === props.directoryId)
+    background.value = rule?.background ?? false
+    autoWrite.value = rule?.autoWrite ?? false
+    allowExternal.value = rule?.allowExternal ?? false
+  }
+  await refresh()
 }
 
 async function refresh() {
-  suggestions.value = await call<Suggestion[]>('suggestions', {}, true)
+  const id = props.workspaceId
+  const rows = await call<Suggestion[]>('suggestions', props.contextual && props.entryIds.length === 1 && props.directoryId === null
+    ? { entryId: props.entryIds[0] } : {}, true)
+  if (props.workspaceId === id) suggestions.value = rows
 }
 
 async function configure() {
@@ -84,8 +105,10 @@ async function preview() {
       entryIds: props.entryIds, directoryId: props.directoryId,
     }, true)
     previews.value = result.entries
+    previewedIds.value = previews.value.filter(item => !item.error).map(item => item.entryId)
     previewSections.value = result.entries.map(item => item.entryId)
     previewToken.value = result.token ?? ''
+    if (!result.entries.length) notify('info', '所选范围内没有可分析的文件。')
   })
 }
 
@@ -129,20 +152,23 @@ function clearPreview() {
 watch(role, showModel)
 watch(() => props.workspaceId, () => {
   clearPreview()
+  previewedIds.value = []
   suggestions.value = []
   editing.value = ''
   void run(reload)
 }, { immediate: true })
 watch(() => [props.entryIds.join(','), props.directoryId], clearPreview)
+watch(() => props.resultsRevision, () => {
+  if (props.workspaceId) void refresh().catch(() => { /* Manual refresh remains available. */ })
+})
 </script>
 
 <template>
   <section class="ai-view" aria-label="AI 文件理解" :aria-busy="busy">
-    <div class="ai-heading">
+    <div v-if="!contextual" class="ai-heading">
       <el-icon :size="24" color="var(--el-color-primary)" aria-hidden="true"><MagicStick /></el-icon>
       <div>
-        <h2>AI 文件理解</h2>
-        <el-text type="info">预览分析输入，审阅模型生成的标签与字段建议</el-text>
+        <h2>AI 模型与建议</h2>
       </div>
     </div>
 
@@ -182,19 +208,18 @@ watch(() => [props.entryIds.join(','), props.directoryId], clearPreview)
     </el-card>
 
     <template v-if="workspaceId">
-      <el-card shadow="never" aria-labelledby="ai-analysis-target">
+      <el-card v-if="contextual" shadow="never" aria-label="分析范围">
         <template #header>
           <div class="ai-card-heading analysis-heading">
             <el-icon aria-hidden="true"><component :is="entryIds.length ? Document : FolderOpened" /></el-icon>
             <div>
-              <h3 id="ai-analysis-target">分析范围</h3>
-              <el-text v-if="entryIds.length" type="info">已选 {{ entryIds.length }} 个文件</el-text>
-              <el-text v-else type="info" class="analysis-target" :title="targetLabel">{{ targetLabel || '当前工作空间' }}</el-text>
+              <h3>分析范围</h3>
+              <el-text type="info" class="analysis-target" :title="targetLabel">{{ targetLabel || '当前工作空间' }}</el-text>
             </div>
-            <el-button type="primary" :icon="View" :disabled="busy" @click="preview">预览分析输入</el-button>
+          <el-button type="primary" :icon="View" :disabled="busy || !modelCount" @click="preview">预览分析输入</el-button>
           </div>
         </template>
-        <el-collapse v-model="permissionSections">
+        <el-collapse v-if="directoryId !== null" v-model="permissionSections">
           <el-collapse-item name="permission" title="目录或链接授权">
             <template #title><span class="collapse-title"><el-icon aria-hidden="true"><Lock /></el-icon>目录或链接授权</span></template>
             <div class="ai-stack">
@@ -210,7 +235,7 @@ watch(() => [props.entryIds.join(','), props.directoryId], clearPreview)
         </el-collapse>
       </el-card>
 
-      <el-card v-if="previews.length" shadow="never" aria-label="将发送的文件内容">
+      <el-card v-if="contextual && previews.length" shadow="never" aria-label="将发送的文件内容">
         <template #header>
           <div class="ai-card-heading">
             <el-icon aria-hidden="true"><View /></el-icon>
@@ -247,18 +272,18 @@ watch(() => [props.entryIds.join(','), props.directoryId], clearPreview)
         </div>
       </el-card>
 
-      <el-card shadow="never" aria-labelledby="ai-suggestions-title">
+      <el-card v-if="!contextual || entryIds.length || previewedIds.length" shadow="never" aria-label="分析建议">
         <template #header>
           <div class="ai-card-heading">
             <el-icon aria-hidden="true"><List /></el-icon>
-            <h3 id="ai-suggestions-title">分析建议</h3>
+            <h3>分析建议</h3>
             <el-tag v-if="pendingCount" type="success">{{ pendingCount }} 项待确认</el-tag>
             <el-button class="ai-refresh" :icon="Refresh" :disabled="busy" @click="run(refresh)">刷新建议</el-button>
           </div>
         </template>
-        <el-empty v-if="!suggestions.length" :image-size="46" description="暂无建议" />
+        <el-empty v-if="!scopedSuggestions.length" :image-size="46" description="暂无建议" />
         <ul v-else class="suggestions">
-          <li v-for="suggestion in suggestions" :key="suggestion.id">
+          <li v-for="suggestion in scopedSuggestions" :key="suggestion.id">
             <el-card shadow="never" class="suggestion-card">
               <div class="ai-stack">
                 <div class="suggestion-heading">

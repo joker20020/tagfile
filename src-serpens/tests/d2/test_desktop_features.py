@@ -49,7 +49,12 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
         def inspect():
             window.evaluate('document.querySelector(\'[data-pane="left"] [aria-label="条目详情"]\').click(); null')
 
+        def close_inspector():
+            window.evaluate('document.querySelector(\'.entry-panel [aria-label="关闭底部面板"]\').click(); null')
+
         def choose_option(control, label):
+            host.wait(lambda: window.evaluate(f'Boolean(document.querySelector(\'[role="combobox"][aria-label="{control}"]\'))'),
+                      f"select {control}")
             window.evaluate(f'''document.querySelector('[role="combobox"][aria-label="{control}"]')
                                 .closest('.el-select').querySelector('.el-select__wrapper').click(); null''')
             click('.el-select-dropdown__item', label)
@@ -61,7 +66,7 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
         click('[aria-label="外部目录内容"] button', "外部记录.txt")
         host.wait(lambda: window.evaluate('document.querySelector("pre")?.textContent.includes("应用内探索")'),
                   "external file preview")
-        window.evaluate('document.querySelector(".el-drawer.btt .el-drawer__close-btn").click(); null')
+        close_inspector()
         click('[data-pane="left"] .entry-button', "photos.txt")
         inspect()
 
@@ -72,9 +77,20 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
 
         host.wait(original_status_response, "original status for a regular file")
         assert original_status_response() == "result"
-        window.evaluate('document.querySelector(".el-drawer.btt .el-drawer__close-btn").click(); null')
+        close_inspector()
         click(".catalog-toggle", "标签库")
-        click('[aria-label="标签库"] button', "管理")
+        click('[aria-label="标签库"] [role="tab"]', "目录标签")
+        host.wait(lambda: window.evaluate('document.querySelector(".catalog-tabs code")?.textContent === ".ts/tsl.json"'),
+                  "TagSpaces current-directory label source")
+        tagspaces = folder / ".ts"
+        tagspaces.mkdir(exist_ok=True)
+        (tagspaces / "tsl.json").write_text(json.dumps({"tagGroups": [{
+            "uuid": str(uuid4()), "title": "本地分组", "children": [{"title": "本地标签"}],
+        }]}, ensure_ascii=False), encoding="utf-8")
+        click('[aria-label="标签库"] button', "刷新当前目录标签")
+        host.wait(lambda: window.evaluate('document.querySelector(".location-group")?.textContent.includes("本地标签")'),
+                  "refresh the current directory's TagSpaces groups")
+        click('[aria-label="标签库"] [role="tab"]', "字段与设置")
         click('[aria-label="标签库"] .el-collapse-item__header', "自定义字段定义")
         click('[aria-label="标签库"] button', "评分")
         choose_option('字段类型', '数字')
@@ -88,7 +104,7 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
                   "field conversion applied")
         [committed] = store.list_entries("", 0, 10, "photos.txt")["entries"]
         assert committed["fields"]["评分"] == 17
-        click('[aria-label="标签库"] .el-collapse-item__header', "智能标签")
+        click('[aria-label="标签库"] [role="tab"]', "智能标签")
         choose_option('智能标签类型', '地理坐标')
         host.wait(lambda: window.evaluate('Boolean(document.querySelector(".geo-map svg"))'), "offline map")
         window.evaluate("""(() => {

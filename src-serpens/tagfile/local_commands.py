@@ -39,6 +39,11 @@ def register_local(command, require_workspace, jobs, pick_external, device_dir):
         require_workspace(context, workspaceId)
         return jobs.cancel(workspaceId, jobId)
 
+    @command("jobs.delete", "workspace:edit", workspaceId=str, jobId=str)
+    def delete_job(*, scope, workspaceId, jobId, context):
+        require_workspace(context, workspaceId)
+        return jobs.delete(workspaceId, jobId)
+
     @command("entries.scan", "workspace:read", workspaceId=str)
     def scan(*, scope, workspaceId, context):
         store = require_workspace(context, workspaceId)

@@ -56,7 +56,7 @@ def test_workspace_round_trip_in_webkit(native, request, tmp_path):
         """)
         host.wait(lambda: main.evaluate('document.querySelector(".entries").textContent.includes("Ubuntu样本")'),
                   "tag saved")
-        main.evaluate('document.querySelector(".el-drawer.btt .el-drawer__close-btn").click(); null')
+        main.evaluate('document.querySelector(\'.entry-panel [aria-label="关闭底部面板"]\').click(); null')
         show_folder(host, second, choose=True)
         assert not main.evaluate('document.querySelector(".entries").textContent.includes("Ubuntu样本")')
         show_folder(host, None, choose=True)

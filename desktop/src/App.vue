@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef } from 'vue'
-import { ArrowDown, ArrowLeft, CollectionTag, Connection, CopyDocument, Delete, Document, Expand, Fold, Folder,
+import { ArrowDown, ArrowLeft, Close, CollectionTag, Connection, CopyDocument, Delete, Document, Edit, Expand, Fold, Folder,
   FolderAdd, Grid, Link, List, MagicStick, Moon, MoreFilled, Refresh, Scissor, Search, Sunny, Tickets, View } from '@element-plus/icons-vue'
 import { ElMessageBox, type DropdownInstance } from 'element-plus'
 import { bridge } from './bridge'
@@ -24,7 +24,8 @@ interface Pane {
 }
 type Side = 'left' | 'right'
 type ViewName = 'files' | 'devices' | 'ai' | 'jobs'
-type FileAction = 'create' | 'move' | 'copy'
+type FileAction = 'create' | 'rename' | 'move' | 'copy'
+interface AnalysisTarget { entryIds: string[]; directoryId: string | null; label: string; external: boolean }
 interface CopyDrag { token: string; source: Side; workspaceId: string; entries: Entry[] }
 interface FileClipboard { action: 'copy' | 'move'; workspaceId: string; entries: Entry[] }
 
@@ -33,7 +34,7 @@ const tagMime = 'application/x-tagfile-tag'
 const labels = { left: '左栏', right: '右栏' }
 const views = { files: '文件', devices: '设备同步', ai: 'AI 助手', jobs: '后台任务' }
 const viewIcons = { files: Folder, devices: Connection, ai: MagicStick, jobs: Tickets }
-const fileActionLabels = { create: '新建文件夹', move: '重命名或移动', copy: '复制' }
+const fileActionLabels = { create: '新建文件夹', rename: '重命名', move: '移动到文件夹', copy: '复制' }
 
 function newPane(directory = ''): Pane {
   return { directory, directoryId: '', entries: [], query: '', appliedQuery: '', page: 1, total: 0,
@@ -69,8 +70,12 @@ const canPaste = computed(() => clipboard.value?.workspaceId === workspaceId.val
 const drag = shallowRef<CopyDrag | null>(null)
 const dropSide = ref<Side | null>(null)
 const detailsOpen = ref(false)
+const detailSize = ref<number | string>('40%')
 const detailSide = ref<Side>('left')
 const detail = computed(() => panes[detailSide.value].selected)
+const analysisOpen = ref(false)
+const analysisTarget = shallowRef<AnalysisTarget | null>(null)
+const analysisRevision = ref(0)
 const preview = ref('')
 const tag = ref('')
 const fields = ref<Field[]>([])
@@ -84,6 +89,17 @@ const operationOpen = ref(false)
 const fileAction = ref<FileAction>('create')
 const destination = ref('')
 const operationEntry = shallowRef<Entry | null>(null)
+const operationPath = computed(() => {
+  const value = destination.value.trim()
+  const entry = operationEntry.value
+  if (!entry || fileAction.value === 'create' || fileAction.value === 'copy') return value
+  const parent = fileAction.value === 'rename' ? parts(entry.path).at(-2)?.path ?? '' : value.replace(/\\/g, '/').replace(/\/+$/, '')
+  return [parent, fileAction.value === 'rename' ? value : entry.name].filter(Boolean).join('/')
+})
+const validDestination = computed(() => {
+  if (fileAction.value === 'rename' && (!destination.value.trim() || /[\\/]/.test(destination.value))) return false
+  return Boolean(operationPath.value) && operationPath.value !== operationEntry.value?.path
+})
 const usedTags = computed(() => [...new Set(currentPane.value.entries.flatMap(item => item.tags))])
 const workspaceId = computed(() => active.value?.id ?? '')
 let removeSubscription: (() => Promise<void>) | undefined
@@ -198,6 +214,7 @@ async function show(space: Space | null) {
   focused.value = 'left'
   across.value = false
   detailsOpen.value = catalogOpen.value = trashOpen.value = operationOpen.value = false
+  analysisOpen.value = false
   fields.value = []
   lastEdit.value = null
   if (!space?.available) return
@@ -365,6 +382,7 @@ async function manage(action: string, path = '', entry = currentPane.value.selec
     await operate('entries.action', { action, path, entryId: entry?.id ?? '', operationId: crypto.randomUUID() })
     if (action === 'copy') notify('success', '已提交复制任务，可在后台任务查看进度。')
     else {
+      if (action === 'move' && entry?.directory) updateBrowsedDirectory(entry.path, path, true)
       currentPane.value.selected = null
       currentPane.value.marked = []
     }
@@ -377,11 +395,16 @@ async function manage(action: string, path = '', entry = currentPane.value.selec
 function planFileAction(action: FileAction) {
   fileAction.value = action
   operationEntry.value = action === 'create' ? null : currentPane.value.selected
-  destination.value = action === 'create'
-    ? currentPane.value.directory && currentPane.value.directory + '/'
-    : operationEntry.value?.path ?? ''
-  detailsOpen.value = false
+  const entry = operationEntry.value
+  const parent = entry ? parts(entry.path).at(-2)?.path ?? '' : ''
+  destination.value = action === 'create' ? (currentPane.value.directory ? currentPane.value.directory + '/' : '')
+    : action === 'rename' ? entry?.name ?? '' : action === 'move' ? parent : entry?.path ?? ''
   operationOpen.value = true
+}
+
+function submitFileAction() {
+  if (!validDestination.value) return
+  void manage(fileAction.value === 'rename' ? 'move' : fileAction.value, operationPath.value, operationEntry.value)
 }
 
 async function addLink(kind: string, rebind = false) {
@@ -402,6 +425,35 @@ function otherSide(side: Side): Side { return side === 'left' ? 'right' : 'left'
 
 function copyable(entry: Entry) {
   return inWorkspace(entry) && entry.contentState !== 'notDownloaded'
+}
+
+function canAnalyze(entry: Entry) {
+  return copyable(entry) && !(entry.kind === 'link' && entry.targetKind === 'directory')
+}
+
+function startAnalysis(side: Side, entry?: Entry) {
+  if (!active.value?.available) return
+  const selection = chosen(side, entry)
+  if (selection.some(item => !canAnalyze(item))) return
+  const folder = selection.length === 1 && selection[0].directory ? selection[0] : null
+  if (!folder && selection.some(item => item.directory)) {
+    notify('info', '请选择一个文件夹，或选择需要分析的文件。')
+    return
+  }
+  const pane = panes[side]
+  if (!selection.length && pane.directory && !pane.directoryId) return
+  const link = selection.length === 1 && selection[0].kind === 'link' ? selection[0] : null
+  analysisTarget.value = {
+    entryIds: folder ? [] : selection.map(item => item.id),
+    directoryId: folder?.id ?? link?.id ?? (selection.length ? null : pane.directoryId),
+    label: selection.length > 1 ? `已选 ${selection.length} 个文件` : (folder?.path ?? selection[0]?.path ?? pane.directory) || active.value.name,
+    external: Boolean(link),
+  }
+  analysisOpen.value = true
+}
+
+function jobCompleted(kind: string) {
+  if (kind === 'ai.analyze') analysisRevision.value += 1
 }
 
 async function showFileMenu(event: MouseEvent | KeyboardEvent, side: Side, entry?: Entry) {
@@ -469,9 +521,11 @@ async function contextCommand(command: string) {
     await inspect(side)
   } else if (command === 'open' && entry) {
     await openEntry(side, entry)
-  } else if (command === 'rename' && entry && entries.length === 1) {
+  } else if ((command === 'rename' || command === 'move') && entry && entries.length === 1) {
     await selectEntry(side, entry)
-    planFileAction('move')
+    planFileAction(command)
+  } else if (command === 'analyze' && entry) {
+    startAnalysis(side, entry)
   } else if ((command === 'cut' || command === 'copy') && entries.length && entries.every(copyable)) {
     clipboard.value = { action: command === 'cut' ? 'move' : 'copy', workspaceId: workspaceId.value, entries }
     notify('info', `已${command === 'cut' ? '剪切' : '复制'} ${entries.length} 项。请在目标目录打开右键菜单并选择「粘贴」。`)
@@ -648,7 +702,9 @@ onUnmounted(() => {
     </el-header>
 
     <el-main class="app-main">
-      <section v-show="view === 'files'" class="file-view" aria-label="文件浏览" :aria-busy="busy">
+      <el-splitter v-show="view === 'files'" layout="vertical" class="file-layout">
+        <el-splitter-panel min="30%">
+      <section class="file-view" aria-label="文件浏览" :aria-busy="busy">
         <template v-if="active?.available">
           <div class="file-toolbar">
             <el-text id="active-folder" truncated :title="active.path">{{ active.path }}</el-text>
@@ -709,6 +765,8 @@ onUnmounted(() => {
                   <el-button :icon="Refresh" aria-label="刷新" title="刷新" :disabled="busy" @click="goToPage(side, panes[side].page)" />
                   <el-button :icon="View" aria-label="条目详情" title="条目详情" :disabled="!panes[side].selected"
                              @click="inspect(side)" />
+                  <el-button :icon="MagicStick" aria-label="AI 分析" title="AI 分析"
+                             :disabled="busy || chosen(side).some(item => !canAnalyze(item))" @click="startAnalysis(side)" />
                   <el-button v-if="dual" :icon="CopyDocument" aria-label="复制到另一栏" title="复制到另一栏"
                              :disabled="busy || !chosen(side).some(copyable)"
                              @click="transferTo(chosen(side), panes[otherSide(side)].directory)" />
@@ -795,66 +853,22 @@ onUnmounted(() => {
         </template>
         <el-empty v-else :description="active ? '工作空间暂不可用' : '打开本地文件夹开始管理'" />
       </section>
-
-      <el-scrollbar v-if="visited.has('devices')" v-show="view === 'devices'" class="tool-view">
-        <DevicePanel :workspace-id="workspaceId" :directory="currentPane.directory"
-                     @joined="space => run(async () => { await getSpaces(); await show(space) })" />
-      </el-scrollbar>
-      <el-scrollbar v-if="visited.has('ai')" v-show="view === 'ai'" class="tool-view">
-        <AiPanel :workspace-id="workspaceId" :entry-ids="chosen(focused).filter(item => !item.directory && inWorkspace(item)).map(item => item.id)"
-                 :directory-id="currentPane.selected?.kind === 'link' || currentPane.selected?.directory ? currentPane.selected.id : currentPane.directoryId || (currentPane.directory ? null : '')"
-                 :target-label="currentPane.selected?.kind === 'link' || currentPane.selected?.directory ? currentPane.selected.path : currentPane.directory || active?.path || ''"
-                 :can-bind-external="currentPane.selected?.kind === 'link'" @changed="run(reloadAll)" />
-      </el-scrollbar>
-      <el-scrollbar v-show="view === 'jobs'" class="tool-view">
-        <JobPanel v-if="active?.available" :workspace-id="workspaceId" @changed="requestReload" />
-        <el-empty v-else description="打开工作空间后可以查看后台任务" />
-      </el-scrollbar>
-    </el-main>
-    </el-container>
-
-    <span ref="contextAnchor" class="context-anchor" :style="{ left: context?.x + 'px', top: context?.y + 'px' }" aria-hidden="true" />
-    <el-dropdown ref="contextMenu" class="context-trigger" trigger="click" virtual-triggering :virtual-ref="contextAnchor"
-                 placement="bottom-start" popper-class="file-context-menu" :show-arrow="false" max-height="min(75vh, 300px)"
-                 @command="contextCommand(String($event))">
-      <template #dropdown>
-        <el-dropdown-menu aria-label="文件操作">
-          <template v-if="context?.entry">
-            <el-dropdown-item command="open" data-file-command="open" :icon="Folder" :disabled="!copyable(context.entry)">打开</el-dropdown-item>
-            <el-dropdown-item command="details" data-file-command="details" :icon="View">查看详情</el-dropdown-item>
-            <el-dropdown-item command="cut" data-file-command="cut" :icon="Scissor" divided
-                              :disabled="!contextEntries.length || !contextEntries.every(copyable)">剪切</el-dropdown-item>
-            <el-dropdown-item command="copy" data-file-command="copy" :icon="CopyDocument"
-                              :disabled="!contextEntries.length || !contextEntries.every(copyable)">复制</el-dropdown-item>
-          </template>
-          <el-dropdown-item command="paste" data-file-command="paste" :icon="Document"
-                            :disabled="!canPaste || !!(context?.entry && !inWorkspace(context.entry))">粘贴</el-dropdown-item>
-          <template v-if="context?.entry">
-            <el-dropdown-item command="rename" data-file-command="rename"
-                              :disabled="contextEntries.length !== 1 || !copyable(context.entry)">重命名或移动</el-dropdown-item>
-            <el-dropdown-item command="recycle" data-file-command="recycle" :icon="Delete" divided
-                              :disabled="!contextEntries.length || !contextEntries.every(copyable)">删除</el-dropdown-item>
-          </template>
-        </el-dropdown-menu>
-      </template>
-    </el-dropdown>
-
-    <el-drawer v-model="catalogOpen" title="标签库" direction="rtl" size="min(96vw, 440px)"
-               append-to-body :modal="false" modal-penetrable>
-      <CatalogPanel v-if="active?.available" :key="active.id" :workspace-id="active.id"
-                    :directory="currentPane.directory" :used-tags="usedTags"
-                    @query="searchTags" @tag="value => bulk({ tag: value })" @fields="value => fields = value" @changed="run(reloadAll)" />
-    </el-drawer>
-
-    <el-drawer v-model="detailsOpen" title="条目详情" direction="btt" size="57%" append-to-body :modal="false" modal-penetrable :lock-scroll="false"
-               :resizable="{ minSize: '32%', maxSize: '88%' }" class="entry-drawer">
-      <section v-if="detail" class="details" aria-label="条目详情" @pointerdown="focused = detailSide" @focusin="focused = detailSide">
+        </el-splitter-panel>
+        <el-splitter-panel v-if="detailsOpen && detail" min="20%" :size="detailSize" @update:size="detailSize = $event">
+          <!-- Detail contents are part of the file view's vertical splitter. -->
+          <section class="entry-panel" aria-label="条目详情" @pointerdown="focused = detailSide" @focusin="focused = detailSide">
+            <div class="entry-panel-heading">
+              <el-text tag="strong">条目详情</el-text>
+              <el-button text :icon="Close" aria-label="关闭底部面板" title="关闭底部面板" @click="detailsOpen = false" />
+            </div>
+            <el-scrollbar class="entry-panel-scroll">
+              <div class="details">
         <el-space wrap class="detail-header">
           <el-icon :size="20"><component :is="entryIcon(detail)" /></el-icon>
           <el-text size="large">{{ detail.name }}</el-text>
           <el-tag type="info">{{ entryKind(detail) }}</el-tag>
           <el-button v-if="detail.contentState !== 'notDownloaded'" type="primary" :disabled="busy" @click="detailsOpen = false; openEntry(detailSide, detail)">打开</el-button>
-          <el-button :disabled="busy" @click="planFileAction('move')">重命名或移动</el-button>
+          <el-button :disabled="busy" @click="planFileAction('rename')">重命名</el-button>
           <el-button :disabled="busy" @click="planFileAction('copy')">复制</el-button>
           <el-button type="danger" plain :disabled="busy || !copyable(detail)" @click="recycleEntries(detailSide, [detail])">移到回收区</el-button>
           <template v-if="detail.kind === 'link'">
@@ -900,14 +914,82 @@ onUnmounted(() => {
                            :entry-id="detail.id" :entry-path="detail.path" :kind="detail.kind"
                            :target-kind="detail.targetKind" :directory="panes[detailSide].directory" @changed="run(reloadAll)" />
         <el-card v-if="preview" shadow="never" header="文本预览"><pre class="text-preview">{{ preview }}</pre></el-card>
-      </section>
+              </div>
+            </el-scrollbar>
+          </section>
+        </el-splitter-panel>
+      </el-splitter>
+
+      <el-scrollbar v-if="visited.has('devices')" v-show="view === 'devices'" class="tool-view">
+        <DevicePanel :workspace-id="workspaceId" :directory="currentPane.directory"
+                     @joined="space => run(async () => { await getSpaces(); await show(space) })" />
+      </el-scrollbar>
+      <el-scrollbar v-if="view === 'ai'" class="tool-view">
+        <AiPanel :key="workspaceId" :workspace-id="workspaceId" :results-revision="analysisRevision" @changed="run(reloadAll)" />
+      </el-scrollbar>
+      <el-scrollbar v-show="view === 'jobs'" class="tool-view">
+        <JobPanel v-if="active?.available" :workspace-id="workspaceId" @changed="requestReload" @completed="jobCompleted" />
+        <el-empty v-else description="打开工作空间后可以查看后台任务" />
+      </el-scrollbar>
+    </el-main>
+    </el-container>
+
+    <span ref="contextAnchor" class="context-anchor" :style="{ left: context?.x + 'px', top: context?.y + 'px' }" aria-hidden="true" />
+    <el-dropdown ref="contextMenu" class="context-trigger" trigger="click" virtual-triggering :virtual-ref="contextAnchor"
+                 placement="bottom-start" popper-class="file-context-menu" :show-arrow="false" max-height="min(75vh, 300px)"
+                 @command="contextCommand(String($event))">
+      <template #dropdown>
+        <el-dropdown-menu aria-label="文件操作">
+          <template v-if="context?.entry">
+            <el-dropdown-item command="open" data-file-command="open" :icon="Folder" :disabled="!copyable(context.entry)">打开</el-dropdown-item>
+            <el-dropdown-item command="details" data-file-command="details" :icon="View">查看详情</el-dropdown-item>
+            <el-dropdown-item command="analyze" data-file-command="analyze" :icon="MagicStick"
+                              :disabled="contextEntries.some(item => !canAnalyze(item)) || !contextEntries.length">AI 分析</el-dropdown-item>
+            <el-dropdown-item command="cut" data-file-command="cut" :icon="Scissor" divided
+                              :disabled="!contextEntries.length || !contextEntries.every(copyable)">剪切</el-dropdown-item>
+            <el-dropdown-item command="copy" data-file-command="copy" :icon="CopyDocument"
+                              :disabled="!contextEntries.length || !contextEntries.every(copyable)">复制</el-dropdown-item>
+          </template>
+          <el-dropdown-item command="paste" data-file-command="paste" :icon="Document"
+                            :disabled="!canPaste || !!(context?.entry && !inWorkspace(context.entry))">粘贴</el-dropdown-item>
+          <template v-if="context?.entry">
+            <el-dropdown-item command="rename" data-file-command="rename" :icon="Edit"
+                              :disabled="contextEntries.length !== 1 || !copyable(context.entry)">重命名</el-dropdown-item>
+            <el-dropdown-item command="move" data-file-command="move" :icon="Folder"
+                              :disabled="contextEntries.length !== 1 || !copyable(context.entry)">移动到文件夹</el-dropdown-item>
+            <el-dropdown-item command="recycle" data-file-command="recycle" :icon="Delete" divided
+                              :disabled="!contextEntries.length || !contextEntries.every(copyable)">删除</el-dropdown-item>
+          </template>
+        </el-dropdown-menu>
+      </template>
+    </el-dropdown>
+
+    <el-drawer v-model="catalogOpen" title="标签库" direction="rtl" size="min(96vw, 520px)"
+               append-to-body :modal="false" modal-penetrable>
+      <CatalogPanel v-if="active?.available" :key="active.id" :workspace-id="active.id"
+                    :directory="currentPane.directory" :used-tags="usedTags"
+                    @query="searchTags" @tag="value => bulk({ tag: value })" @fields="value => fields = value" @changed="run(reloadAll)" />
     </el-drawer>
 
+
+    <el-dialog v-model="analysisOpen" title="AI 分析" append-to-body destroy-on-close width="min(92vw, 760px)">
+      <el-scrollbar v-if="analysisOpen && analysisTarget" max-height="65vh">
+        <AiPanel :workspace-id="workspaceId" :entry-ids="analysisTarget.entryIds" :directory-id="analysisTarget.directoryId"
+                 :target-label="analysisTarget.label" :can-bind-external="analysisTarget.external"
+                 :results-revision="analysisRevision" contextual @changed="run(reloadAll)" />
+      </el-scrollbar>
+    </el-dialog>
     <el-dialog v-model="operationOpen" :title="fileActionLabels[fileAction]" append-to-body width="min(92vw, 480px)">
-      <el-form label-position="top" @submit.prevent="manage(fileAction, destination.trim(), operationEntry)">
-        <el-form-item label="空间内目标路径"><el-input v-model="destination" aria-label="空间内目标路径" /></el-form-item>
+      <el-form label-position="top" @submit.prevent="submitFileAction">
+        <el-form-item v-if="fileAction === 'rename'" label="新名称">
+          <el-input v-model="destination" aria-label="新名称" />
+        </el-form-item>
+        <el-form-item v-else-if="fileAction === 'move'" label="目标文件夹">
+          <el-input v-model="destination" aria-label="目标文件夹" placeholder="留空表示工作空间根目录" />
+        </el-form-item>
+        <el-form-item v-else label="空间内目标路径"><el-input v-model="destination" aria-label="空间内目标路径" /></el-form-item>
         <el-space>
-          <el-button type="primary" native-type="submit" :disabled="busy || !destination.trim()">确认</el-button>
+          <el-button type="primary" native-type="submit" :disabled="busy || !validDestination">确认</el-button>
           <el-button @click="operationOpen = false">取消</el-button>
         </el-space>
       </el-form>

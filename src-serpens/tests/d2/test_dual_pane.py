@@ -12,7 +12,7 @@ from tagfile.workspace.registry import WorkspaceRegistry
 
 @pytest.mark.parametrize("mode", ["brownfield", "isolation"])
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
-def test_dual_pane_copies_in_both_directions_and_opens_a_bottom_drawer(mode, tmp_path):
+def test_dual_pane_copies_in_both_directions_and_opens_a_bottom_panel(mode, tmp_path):
     from serpens.host.windows import WindowsApp
 
     loader = os.environ.get("SERPENS_WEBVIEW2_LOADER")
@@ -100,12 +100,13 @@ def test_dual_pane_copies_in_both_directions_and_opens_a_bottom_drawer(mode, tmp
         host.wait(lambda: ready(entry('right', '归档/计划.txt')), "return to the file view")
         interact(entry('right', '归档/计划.txt'))
         interact('[data-pane="right"] [aria-label="条目详情"]')
-        host.wait(lambda: window.evaluate('document.querySelector(".el-drawer.btt")?.textContent.includes("跟进")'),
-                  "details drawn from the bottom")
-        assert window.evaluate('!document.querySelector(".el-drawer.rtl[aria-label=条目详情]")')
-        interact('.el-drawer.btt .el-drawer__close-btn')
-        host.wait(lambda: not window.evaluate('Boolean(document.querySelector(".el-drawer.btt")?.getClientRects().length)'),
-                  "dismiss the details drawer")
+        host.wait(lambda: window.evaluate('document.querySelector(".entry-panel")?.textContent.includes("跟进")'),
+                  "details in the bottom panel")
+        host.wait(lambda: window.evaluate(
+            'document.querySelector(".file-view").getBoundingClientRect().bottom <= document.querySelector(".entry-panel").getBoundingClientRect().top + 1'
+        ), "the bottom panel has its own layout space")
+        interact('.entry-panel [aria-label="关闭底部面板"]')
+        host.wait(lambda: not has(".entry-panel"), "dismiss the bottom panel")
         interact('.dual-toggle')
         host.wait(lambda: not has('[data-pane="right"]'), "switch back to a single file pane")
 
@@ -162,8 +163,24 @@ def test_file_context_menu_and_sidebar(mode, tmp_path):
                   "collapse left navigation")
 
         command(original, "details", keyboard=True)
-        host.wait(lambda: visible('.el-drawer.btt .detail-header'), "details from the context menu")
-        click('.el-drawer.btt .el-drawer__close-btn')
+        host.wait(lambda: visible('.entry-panel .detail-header'), "details from the context menu")
+        click('.entry-panel [aria-label="关闭底部面板"]')
+        host.wait(lambda: window.evaluate('document.querySelector(".app-sidebar").scrollWidth <= document.querySelector(".app-sidebar").clientWidth'),
+                  "collapsed sidebar has no horizontal overflow")
+        command(original, "rename")
+        host.wait(lambda: visible('input[aria-label="新名称"]'), "rename has a name-only input")
+        click('.el-dialog__headerbtn')
+        host.wait(lambda: not visible('input[aria-label="新名称"]'), "close rename")
+        command(original, "move")
+        host.wait(lambda: visible('input[aria-label="目标文件夹"]'), "move has a destination folder input")
+        click('.el-dialog__headerbtn')
+        host.wait(lambda: not visible('input[aria-label="目标文件夹"]'), "close move")
+        command(original, "analyze")
+        host.wait(lambda: visible('.el-dialog [aria-label="分析范围"]'), "open AI analysis from the file")
+        assert visible('.file-view') and not visible('.tool-view .ai-view')
+        assert window.evaluate('document.querySelector(\'.el-dialog [aria-label="分析范围"]\').textContent.includes("计划.txt")')
+        window.evaluate('Array.from(document.querySelectorAll(".el-dialog__headerbtn")).find(e => e.getClientRects().length).click(); null')
+        host.wait(lambda: not visible('.el-dialog [aria-label="分析范围"]'), "close contextual analysis")
         command(original, "copy")
         host.wait(lambda: visible('.el-notification'), "an operation toast appears")
         command(archive, "paste")

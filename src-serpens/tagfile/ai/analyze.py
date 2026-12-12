@@ -16,7 +16,7 @@ from ..workspace.records import read_json, write_json
 
 
 MAX_BATCH = 64
-TEMPLATE_VERSION = 1
+TEMPLATE_VERSION = 2
 ANALYSIS_EXTENSIONS = TEXT_EXTENSIONS | IMAGE_EXTENSIONS | {".pdf"}
 
 
@@ -299,9 +299,9 @@ class AnalysisService:
                    for origin in values.values() if isinstance(origin, dict)):
                 return {"entryId": entry_id, "status": "cached", "coverage": extraction.coverage, "suggestionIds": []}
 
-        prompt = self._prompt(schema, extraction)
+        annotation_schema = self._allowed(schema)
         try:
-            result = Suggestions.model_validate(self.request_model(config, prompt, extraction, check))
+            result = Suggestions.model_validate(self.request_model(config, annotation_schema, extraction, check))
         except CancelledError:
             raise
         except ValidationError:
@@ -336,11 +336,3 @@ class AnalysisService:
                 state["completed"][key]["expected"] = _entry_revision(self._target(store, entry_id)[0])
                 self.review_store.save(store.workspace_id, state)
             return {"entryId": entry_id, "status": "completed", **summary}
-
-    @classmethod
-    def _prompt(cls, schema, extraction):
-        context = {**cls._allowed(schema), "documentSegments": extraction.segments}
-        return ("为此文件提出简洁标签和自定义字段值。优先使用已知标签，也可添加新标签。"
-                "标签的 kind 为 tag，key 和 value 都写标签名。字段的 kind 为 field，key 只能填写有效字段 ID。"
-                "不确定的项请留空，不得添加新字段。证据须引用文本段号及一小段原文，或引用图像页码。\n"
-                + json.dumps(context, ensure_ascii=False))
