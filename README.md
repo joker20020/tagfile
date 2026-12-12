@@ -20,7 +20,7 @@ uv run --locked python -m serpens dev
 
 ## 测试与打包
 
-在 `src-serpens/` 中执行。设置了 Loader 且已构建前端时，pytest 会在真实 WebView2 中运行两种 IPC 模式的窗口用例。选择器测试的文件夹输入由测试提供。
+在 `src-serpens/` 中执行。设置了 Loader 且已构建前端时，pytest 会在真实 WebView2 中运行两种 IPC 模式的窗口用例。用例以固定目录验证选择和恢复，并单独打开并取消真实 Windows 文件夹对话框。生成安装包时，使用标准 Windows CPython 建立项目的 uv 环境。Serpens 从基础解释器目录收集 DLL，Conda 将部分 DLL 放在另一目录。
 
 ```powershell
 uv run --locked pytest -q
