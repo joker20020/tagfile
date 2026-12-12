@@ -19,7 +19,13 @@ def register_integrations(command, registry, jobs, device_dir, require_workspace
         context.check_cancelled()
         service = synchronization()
         if action == "state":
-            return {**service.identity(), "peers": service.peers()}
+            return {**service.identity(), "peers": service.peers(), "relay": service.relay_status()}
+        if action == "relayStatus":
+            return service.relay_status()
+        if action == "relayConfigure":
+            return service.configure_relay(values["url"], values.get("token"), ca_file=values.get("caFile"))
+        if action == "relayDisable":
+            return service.disable_relay()
         if action == "listen":
             result = service.listen(str(values["host"]), int(values["port"]))
             if values.get("advertise"):
@@ -28,10 +34,11 @@ def register_integrations(command, registry, jobs, device_dir, require_workspace
         if action == "discover":
             return service.discover()
         if action == "stop":
-            service.stop()
+            service.stop(relay=False)
             return {"stopped": True}
         if action == "pair":
-            return service.pair(values["certificate"], values["fingerprint"], values["host"], int(values["port"]))
+            return service.pair(values["certificate"], values["fingerprint"], values.get("host", ""),
+                                int(values.get("port") or 0), relay=values.get("relay", False))
         if action == "unpair":
             service.unpair(values["deviceId"])
             return {"removed": True}
@@ -106,4 +113,6 @@ def register_integrations(command, registry, jobs, device_dir, require_workspace
                                       bool(values["autoWrite"]), bool(values.get("allowExternal")))
         raise ValueError("未知的 AI 操作")
 
+    if (device_dir / "sync" / "relay.json").is_file():
+        synchronization().relay_status()
     return synchronization, analysis

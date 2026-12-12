@@ -17,7 +17,9 @@ class WorkspaceWatch:
 
         with self._lock:
             old = self._watches.get(workspace_id)
-            if old and old[0] == root:
+            if old and old[0] == root and any(
+                emitter.watch == old[1] and emitter.is_alive() for emitter in self._observer.emitters
+            ):
                 return
             self._forget(workspace_id)
             if self._observer is None:

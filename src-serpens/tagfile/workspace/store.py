@@ -10,17 +10,20 @@ from ..catalog.search import matches
 from ..platform.files import open_default, preview_text
 from .files import FileManager
 from .links import Links
+from .mount import verify_workspace_mount
 from .records import read_json, write_json
 
 
 class WorkspaceStore:
     """Workspace metadata and a disposable index of the observed filesystem."""
 
-    def __init__(self, root: Path, workspace_id: str, actor: str, index_path: Path):
+    def __init__(self, root: Path, workspace_id: str, actor: str, index_path: Path, *, root_identity=None):
         self.root = root
         self.workspace_id = workspace_id
         self.actor = actor
         self.index_path = index_path
+        self.root_identity = root_identity
+        self._released = False
         self._lock = RLock()
         self.files = FileManager(self)
         self.links = Links(self)
@@ -31,12 +34,12 @@ class WorkspaceStore:
 
     @property
     def _internal(self) -> Path:
-        root = self.root / ".tagfile"
-        if root.is_symlink() or root.is_junction():
-            raise ValueError("工作空间内部目录已被重定向。")
-        if read_json(root / "workspace.json")["id"] != self.workspace_id:
-            raise ValueError("当前文件夹的工作空间标识已改变。")
-        return root
+        if self._released:
+            raise FileNotFoundError("工作空间连接已释放。")
+        return verify_workspace_mount(self.root, self.workspace_id, self.root_identity)
+
+    def release(self) -> None:
+        self._released = True
 
     def _resolve(self, relative: str) -> Path:
         if "\\" in relative or ":" in relative or relative.startswith("/"):

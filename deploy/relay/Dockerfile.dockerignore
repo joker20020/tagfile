@@ -1,0 +1,8 @@
+**
+!src-serpens/
+!src-serpens/tagfile/
+!src-serpens/tagfile/__init__.py
+!src-serpens/tagfile/sync/
+!src-serpens/tagfile/sync/identity.py
+!src-serpens/tagfile/sync/relay_wire.py
+!src-serpens/tagfile/sync/relay_server.py

@@ -7,6 +7,7 @@ from time import time
 from uuid import uuid4
 
 from cryptography.exceptions import InvalidSignature
+from keyring.errors import KeyringError, PasswordDeleteError
 
 from ..workspace.records import read_json, write_json
 from .checkpoints import (
@@ -16,12 +17,13 @@ from .discovery import Announcer, PORT as DISCOVERY_PORT, discover
 from .identity import Identity, fingerprint, public_key, verify
 from .membership import active, issue, uuid_string, validate, writer_state
 from .protocol import PeerServer, VERSION, call, connect
+from .relay import RELAY_CREDENTIAL_SERVICE, RelayClient, credentials_backend, endpoint
 from .replica import Replica
 from .transfer import validate_digest
 
 
 class SyncService:
-    def __init__(self, device_dir, lookup_store, *, tombstone_retention=30 * 24 * 60 * 60):
+    def __init__(self, device_dir, lookup_store, *, tombstone_retention=30 * 24 * 60 * 60, relay_credentials=None):
         self.directory = Path(device_dir).resolve() / "sync"
         self.lookup_store = lookup_store
         self.tombstone_retention = tombstone_retention
@@ -32,6 +34,11 @@ class SyncService:
         self._maintenance_stop = None
         self._bootstrap_offers = {}
         self._connections = {}
+        self._relay_credentials = relay_credentials
+        self._relay_client = None
+        self._relay_peer_server = None
+        self._relay_loaded = False
+        self._relay_error = None
 
     @property
     def device(self):
@@ -51,12 +58,15 @@ class SyncService:
         with self._lock:
             return list(self._peers().values())
 
-    def pair(self, certificate, fingerprint, host, port):
+    def pair(self, certificate, fingerprint, host="", port=0, *, relay=False):
         actual = self._certificate_id(certificate)
-        if (actual != fingerprint or actual == self.device.device_id or not isinstance(host, str)
-                or not 0 < len(host) <= 253 or type(port) is not int or not 0 < port < 65536):
+        if (actual != fingerprint or actual == self.device.device_id or type(relay) is not bool
+                or not isinstance(host, str) or type(port) is not int
+                or (not relay and (not 0 < len(host) <= 253 or not 0 < port < 65536))):
             raise ValueError("设备指纹或地址无效")
         record = {"deviceId": actual, "certificate": certificate, "host": host, "port": port}
+        if relay:
+            record.update(host="", port=0, relay=True)
         with self._lock:
             peers = self._peers()
             peers[actual] = record
@@ -74,6 +84,149 @@ class SyncService:
                 raise PermissionError("设备尚未配对")
             return peer
 
+    def _connect_peer(self, peer):
+        if not peer.get("relay"):
+            return connect(self.device, peer)
+        self._restore_relay()
+        with self._lock:
+            return connect(self.device, peer, relay=self._relay_client)
+
+    def _relay_settings(self):
+        path = self.directory / "relay.json"
+        return read_json(path) if path.is_file() else {}
+
+    def _vault(self):
+        if self._relay_credentials is None:
+            self._relay_credentials = credentials_backend()
+        return self._relay_credentials
+
+    def _allows_relay_peer(self, device_id):
+        with self._lock:
+            return device_id in self._peers()
+
+    def _make_relay(self, settings, token):
+        server = self._relay_peer_server
+        if server is not None:
+            return RelayClient(self.device, settings["url"], token, server.server_address,
+                               self._allows_relay_peer, settings.get("caFile"))
+        server = PeerServer(("127.0.0.1", 0), self)
+        try:
+            client = RelayClient(self.device, settings["url"], token, server.server_address,
+                                 self._allows_relay_peer, settings.get("caFile"))
+        except BaseException:
+            server.server_close()
+            raise
+        self._relay_peer_server = server
+        Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
+        if self._maintenance_stop is None:
+            self._maintenance_stop = Event()
+            Thread(target=self._maintenance, args=(self._maintenance_stop,), daemon=True).start()
+        return client
+
+    def _restore_relay(self):
+        with self._lock:
+            if self._relay_loaded:
+                return
+            self._relay_loaded = True
+            try:
+                settings = self._relay_settings()
+                if not settings:
+                    return
+                token = self._vault().get_password(RELAY_CREDENTIAL_SERVICE, self.device.device_id)
+                if not token:
+                    self._relay_error = "请重新填写中继密钥。"
+                    return
+                self._relay_client = self._make_relay(settings, token)
+                self._relay_client.start()
+            except (OSError, ValueError, TypeError, KeyringError):
+                self._relay_error = "无法读取中继配置、证书或系统凭据。"
+
+    def configure_relay(self, url, token, *, ca_file=None):
+        endpoint(url)
+        settings = {"url": url.strip()}
+        if ca_file:
+            settings["caFile"] = str(Path(ca_file).resolve(strict=True))
+        with self._lock:
+            vault = self._vault()
+            account = self.device.device_id
+            previous_token = vault.get_password(RELAY_CREDENTIAL_SERVICE, account)
+            if not token:
+                current = self._relay_settings()
+                if current.get("url") != settings["url"]:
+                    raise ValueError("连接不同的中继需重新输入密钥")
+                token = previous_token
+            client = self._make_relay(settings, token)
+            try:
+                vault.set_password(RELAY_CREDENTIAL_SERVICE, account, token)
+                write_json(self.directory / "relay.json", settings)
+            except (OSError, KeyringError) as error:
+                try:
+                    if previous_token is None:
+                        vault.delete_password(RELAY_CREDENTIAL_SERVICE, account)
+                    else:
+                        vault.set_password(RELAY_CREDENTIAL_SERVICE, account, previous_token)
+                except KeyringError:
+                    pass
+                raise OSError("无法保存中继设置或系统凭据") from error
+            previous = self._relay_client
+            self._relay_client = client
+            self._relay_loaded = True
+            self._relay_error = None
+            client.start()
+        if previous is not None:
+            previous.stop()
+        return self.relay_status()
+
+    def relay_status(self):
+        self._restore_relay()
+        with self._lock:
+            try:
+                settings = self._relay_settings()
+            except (OSError, ValueError, TypeError):
+                settings = {}
+            client = self._relay_client
+            return {"configured": bool(settings), "url": settings.get("url", ""),
+                    "caFile": settings.get("caFile", ""), "connected": bool(client and client.connected),
+                    "error": self._relay_error or (client.error if client else None)}
+
+    def disable_relay(self):
+        credential_error = None
+        with self._lock:
+            path = self.directory / "relay.json"
+            had_settings = path.is_file()
+            path.unlink(missing_ok=True)
+            client, server = self._detach_relay()
+            if had_settings:
+                try:
+                    self._vault().delete_password(RELAY_CREDENTIAL_SERVICE, self.device.device_id)
+                except PasswordDeleteError:
+                    pass
+                except KeyringError as error:
+                    credential_error = error
+        self._close_relay(client, server)
+        if credential_error is not None:
+            raise OSError("中继已断开，但无法删除系统中的中继密钥") from credential_error
+        return self.relay_status()
+
+    def _detach_relay(self):
+        client, server = self._relay_client, self._relay_peer_server
+        self._relay_client = None
+        self._relay_peer_server = None
+        self._relay_loaded = True
+        self._relay_error = None
+        if self._server is None and self._maintenance_stop is not None:
+            self._maintenance_stop.set()
+            self._maintenance_stop = None
+        return client, server
+
+    @staticmethod
+    def _close_relay(client, server):
+        if client is not None:
+            client.stop()
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+
     def unpair(self, device_id):
         with self._lock:
             peers = self._peers()
@@ -81,24 +234,34 @@ class SyncService:
             write_json(self.directory / "peers.json", peers)
             self._disconnect(device_id)
 
-    def _disconnect(self, device_id):
-        for channel in self._connections.pop(device_id, ()):
+    def _disconnect(self, device_id, *, service_listener=None):
+        connections = self._connections.get(device_id, {})
+        for channel, listener in list(connections.items()):
+            if service_listener is not None and listener is not service_listener:
+                continue
+            connections.pop(channel)
             try:
                 channel.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
             channel.close()
+        if not connections:
+            self._connections.pop(device_id, None)
 
-    def track_connection(self, peer, channel):
+    def track_connection(self, peer, channel, listener):
         with self._lock:
             if peer not in self._peers():
                 return False
-            self._connections.setdefault(peer, set()).add(channel)
+            self._connections.setdefault(peer, {})[channel] = listener
             return True
 
     def untrack_connection(self, peer, channel):
         with self._lock:
-            self._connections.get(peer, set()).discard(channel)
+            connections = self._connections.get(peer)
+            if connections is not None:
+                connections.pop(channel, None)
+                if not connections:
+                    self._connections.pop(peer, None)
 
     def server_context(self):
         with self._lock:
@@ -109,8 +272,9 @@ class SyncService:
             if self._server is None:
                 self._server = PeerServer((host, port), self)
                 Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True).start()
-                self._maintenance_stop = Event()
-                Thread(target=self._maintenance, args=(self._maintenance_stop,), daemon=True).start()
+                if self._maintenance_stop is None:
+                    self._maintenance_stop = Event()
+                    Thread(target=self._maintenance, args=(self._maintenance_stop,), daemon=True).start()
             host, port = self._server.server_address
             return {"host": host, "port": port}
 
@@ -126,22 +290,25 @@ class SyncService:
     def discover(self, timeout=1.0, *, host="255.255.255.255", port=DISCOVERY_PORT):
         return discover(self.device.device_id, timeout, host, port)
 
-    def stop(self):
+    def stop(self, *, relay=True):
         with self._lock:
             server = self._server
             announcer = self._announcer
             self._server = None
             self._announcer = None
-            if self._maintenance_stop is not None:
+            detached = self._detach_relay() if relay else (None, None)
+            if self._relay_peer_server is None and self._maintenance_stop is not None:
                 self._maintenance_stop.set()
                 self._maintenance_stop = None
-            for peer in list(self._connections):
-                self._disconnect(peer)
+            if relay or server is not None:
+                for peer in list(self._connections):
+                    self._disconnect(peer, service_listener=None if relay else server)
         if announcer is not None:
             announcer.stop()
         if server is not None:
             server.shutdown()
             server.server_close()
+        self._close_relay(*detached)
 
     def _space_dir(self, workspace_id):
         return self.directory / "spaces" / uuid_string(workspace_id)
@@ -368,7 +535,7 @@ class SyncService:
         return sorted(shared)
 
     def spaces(self, device_id):
-        with connect(self.device, self._peer(device_id)) as stream:
+        with self._connect_peer(self._peer(device_id)) as stream:
             return self._receive_memberships(device_id, call(stream, "spaces"))
 
     def accept(self, workspace_id, device_id, root):
@@ -390,7 +557,7 @@ class SyncService:
         approval = self._bootstrap_path(workspace_id)
         try:
             attached = self.lookup_store(workspace_id)
-        except KeyError:
+        except (KeyError, FileNotFoundError):
             attached = None
         rejoin = epoch > 0 and (attached is None or self._replica(workspace_id, attached).local.get("bootstrap", 0) < epoch)
         if rejoin:
@@ -575,7 +742,7 @@ class SyncService:
         peer = self._peer(device_id)
         digest = body["manifest"]["sha256"]
         lease_id = str(uuid4())
-        with connect(self.device, peer) as stream:
+        with self._connect_peer(peer) as stream:
             memberships = self._receive_memberships(device_id, call(stream, "spaces"))
             if workspace_id not in memberships:
                 raise PermissionError("未获得工作空间同步授权")
@@ -628,7 +795,7 @@ class SyncService:
             uuid_string(entry_id)
         received = sent = count = 0
         bootstrapped = False
-        with connect(self.device, peer) as stream:
+        with self._connect_peer(peer) as stream:
             shared = self._receive_memberships(device_id, call(stream, "spaces"))
             if workspace_id not in shared:
                 raise PermissionError("未获得工作空间同步授权")

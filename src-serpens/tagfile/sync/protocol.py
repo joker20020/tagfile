@@ -66,8 +66,12 @@ def compatible(version, features):
 
 
 @contextmanager
-def connect(identity, peer):
-    with socket.create_connection((peer["host"], peer["port"]), timeout=TIMEOUT) as raw:
+def connect(identity, peer, *, relay=None):
+    if peer.get("relay") and relay is None:
+        raise ConnectionError("请先连接 WAN 同步中继")
+    channel_source = (relay.dial(peer["deviceId"], TIMEOUT) if peer.get("relay")
+                      else socket.create_connection((peer["host"], peer["port"]), timeout=TIMEOUT))
+    with channel_source as raw:
         with identity.context([peer["certificate"]], server=False).wrap_socket(raw) as channel:
             if identity.authenticated(channel) != peer["deviceId"]:
                 raise PermissionError("设备证书与配对指纹不匹配")
@@ -85,7 +89,7 @@ class PeerHandler(BaseRequestHandler):
         try:
             with service.server_context().wrap_socket(self.request, server_side=True) as channel:
                 peer = service.device.authenticated(channel)
-                if not service.track_connection(peer, channel):
+                if not service.track_connection(peer, channel, self.server):
                     return
                 try:
                     with channel.makefile("rwb") as stream:

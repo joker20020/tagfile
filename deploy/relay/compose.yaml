@@ -1,0 +1,36 @@
+services:
+  relay:
+    image: tagfile-relay:local
+    build:
+      context: ../..
+      dockerfile: deploy/relay/Dockerfile
+    user: "${TAGFILE_RELAY_UID:-10001}:${TAGFILE_RELAY_GID:-10001}"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "${TAGFILE_RELAY_PUBLISH:-0.0.0.0:7443}:7443/tcp"
+    environment:
+      TAGFILE_RELAY_CERT: /tls/fullchain.pem
+      TAGFILE_RELAY_KEY: /tls/privkey.pem
+      TAGFILE_RELAY_TOKEN_FILE: /run/secrets/relay_token
+      TAGFILE_RELAY_LIMIT: "${TAGFILE_RELAY_LIMIT:-256}"
+    volumes:
+      - type: bind
+        source: ${TAGFILE_RELAY_CERTS_DIR:-./tls}
+        target: /tls
+        read_only: true
+        bind:
+          create_host_path: false
+    secrets: [relay_token]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 7443), 2).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+secrets:
+  relay_token:
+    file: ${TAGFILE_RELAY_SECRET:-./relay-token.txt}

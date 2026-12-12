@@ -24,6 +24,7 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
     pane_views = WeakKeyDictionary()
     local_view = None
     local_panes = None
+    availability = {}
 
     def current(context):
         if context.window is None:
@@ -95,13 +96,21 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
         return app.command(command_name, permission=permission, scope="scope",
                            params={"scope": str, **params}, with_context=True)
 
+    def release_workspace(workspace_id):
+        jobs.cancel_workspace(workspace_id)
+        watcher.forget(workspace_id)
+        registry.release_store(workspace_id)
+
     def open_workspace(folder, context, *, rejoin_workspace=None, legacy=False):
         with view_lock:
             context.check_cancelled()
+            known = {workspace.id: workspace for workspace in registry.list()}
             if rejoin_workspace is not None:
-                jobs.cancel_workspace(rejoin_workspace)
-                watcher.forget(rejoin_workspace)
+                release_workspace(rejoin_workspace)
             workspace = registry.open(folder, rejoin_workspace=rejoin_workspace)
+            previous = known.get(workspace.id)
+            if rejoin_workspace is None and previous is not None and previous != workspace:
+                release_workspace(workspace.id)
             if legacy:
                 set_panes(context, None)
             if panes(context) is None:
@@ -116,8 +125,14 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
             if slots is None:
                 active = active or registry.active_id
             set_current(context, active)
-            return {"workspaces": [workspace.view() for workspace in registry.list()], "active": active,
-                    "panes": dict(slots or {})}
+            workspaces = [workspace.view() for workspace in registry.list()]
+            for workspace in workspaces:
+                identity = workspace["id"]
+                online = workspace["available"]
+                if not online and availability.get(identity) is not False:
+                    release_workspace(identity)
+                availability[identity] = online
+            return {"workspaces": workspaces, "active": active, "panes": dict(slots or {})}
 
     @app.command(
         "workspace.choose", permission="workspace:choose", scope="action",
@@ -143,12 +158,31 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
             assign_pane(context, side, workspace["id"])
             return workspace
 
+    @app.command(
+        "workspace.locate", permission="workspace:choose", scope="action",
+        params={"action": str, "workspaceId": str}, with_context=True,
+    )
+    def locate(*, action, workspaceId, context):
+        registry.get(workspaceId)
+        folder = pick_external("directory", context)
+        if folder is None:
+            return None
+        with view_lock:
+            context.check_cancelled()
+            previous = registry.get(workspaceId)
+            workspace = registry.locate(workspaceId, folder)
+            if previous != workspace or availability.get(workspaceId) is False:
+                release_workspace(workspaceId)
+            result = workspace.view()
+            availability[workspaceId] = result["available"]
+            return result
+
     @command("workspace.openPane", "workspace:read", workspaceId=str, side=str)
     def open_pane(*, scope, workspaceId, side, context):
         validate_side(side)
         with view_lock:
             context.check_cancelled()
-            workspace = registry.activate(workspaceId)
+            workspace = registry.activate(workspaceId, allow_offline=True)
             assign_pane(context, side, workspace.id)
             return workspace.view()
 
@@ -165,11 +199,9 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
         with view_lock:
             slots = panes(context)
             context.check_cancelled()
-            if slots is not None and not permits_workspace(context, workspaceId):
-                raise PermissionError("此窗口没有打开该工作空间。")
             registry.forget(workspaceId)
-            watcher.forget(workspaceId)
-            jobs.cancel_workspace(workspaceId)
+            release_workspace(workspaceId)
+            availability.pop(workspaceId, None)
             if slots is not None:
                 slots = {side: identity for side, identity in slots.items() if identity != workspaceId}
                 set_panes(context, slots)
@@ -183,6 +215,11 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
             store = require_workspace(context, workspaceId)
         if context.app and store.root.is_dir():
             def changed():
+                try:
+                    if not registry.get(workspaceId).available:
+                        return
+                except KeyError:
+                    return
                 context.app.emit("workspace.changed", {"scope": "active", "workspaceId": workspaceId})
                 try:
                     service = analysis()
