@@ -1,10 +1,8 @@
 import json
 import os
-from pathlib import Path
 import sys
 
 import pytest
-from serpens.config import ProjectConfig
 
 from tagfile.app import create_app
 
@@ -18,8 +16,6 @@ def test_native_folder_dialog_can_be_cancelled():
 
     from tagfile.platform.windows import choose_folder
 
-    if not os.environ.get("SERPENS_WEBVIEW2_LOADER"):
-        pytest.skip("Set SERPENS_WEBVIEW2_LOADER for native desktop tests")
     user = c.WinDLL("user32")
     user.FindWindowW.argtypes = (w.LPCWSTR, w.LPCWSTR)
     user.FindWindowW.restype = w.HWND
@@ -53,21 +49,13 @@ def test_native_folder_dialog_can_be_cancelled():
 
 @pytest.mark.parametrize("mode", ["brownfield", "isolation"])
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
-def test_vue_folder_selection_and_reload(mode, tmp_path):
-    from serpens.host.windows import WindowsApp
-
-    loader = os.environ.get("SERPENS_WEBVIEW2_LOADER")
-    if not loader:
-        pytest.skip("Set SERPENS_WEBVIEW2_LOADER for real WebView2 tests")
-    root = Path(__file__).resolve().parents[2]
+def test_vue_folder_selection_and_reload(mode, tmp_path, windows_host):
     folder = tmp_path / "照片 2026"
     folder.mkdir()
     (folder / "same.txt").write_text("Vue + Serpens", encoding="utf-8")
     choices = iter([folder, None])
     app = create_app(pick_folder=lambda: next(choices), device_dir=tmp_path / "device")
-    app._bind_desktop(ProjectConfig.load(root, mode=mode))
-    with WindowsApp(Path(loader), root, tmp_path / "webview", mode,
-                    commands=app.commands, topics=app.topics, visible=False) as host:
+    with windows_host(app, visible=False) as host:
         assert host.engine_version
         main = host.windows["main"]
         button = 'document.querySelector("#choose-folder")'

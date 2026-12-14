@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { ArrowLeft, Close, Document, Folder, Link, Plus, Refresh, RefreshLeft, TopRight, Upload } from '@element-plus/icons-vue'
-import { bridge } from '../services/bridge'
+import { workspaceCommand } from '../services/workspace'
 import { notify } from '../services/notify'
 
 interface ExternalEntry { path: string; name: string; directory: boolean; size: number }
@@ -26,8 +26,7 @@ const previewFailed = ref(false)
 const opening = ref(false)
 
 function request<T>(command: string, args: Record<string, unknown> = {}) {
-  return bridge.invoke<T>(command, { scope: 'active', workspaceId: props.workspaceId, entryId: props.entryId, ...args },
-    { timeoutMs: 180_000 })
+  return workspaceCommand<T>(props.workspaceId, command, { entryId: props.entryId, ...args })
 }
 
 async function run(work: () => Promise<void>) {

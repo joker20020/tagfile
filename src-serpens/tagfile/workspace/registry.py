@@ -4,15 +4,18 @@ from pathlib import Path
 from threading import RLock
 from uuid import uuid4
 
+from serpens import AppPaths
+
 from .mount import read_workspace_id, root_identity, verify_workspace_mount, workspace_marker
 from .records import read_json, write_json
 from .store import WorkspaceStore
 
 
 def default_device_dir() -> Path:
-    if os.name == "nt":
-        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "tagfile"
-    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "tagfile"
+    # Keep the 0.3.x data directory for portable profiles and explicit Windows overrides.
+    if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        return Path(os.environ["LOCALAPPDATA"]) / "tagfile"
+    return AppPaths("tagfile").app_local_data_dir()
 
 
 @dataclass(frozen=True)

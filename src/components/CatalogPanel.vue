@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import type { CollapseModelValue, UploadFile, UploadInstance } from 'element-plus'
 import { Check, CollectionTag, Delete, Download, Edit, Operation, Plus, RefreshRight, Search, Setting, Sort, Upload } from '@element-plus/icons-vue'
-import { bridge } from '../services/bridge'
+import { workspaceCommand } from '../services/workspace'
 import { notify } from '../services/notify'
 import FieldEditor, { type Field } from './FieldEditor.vue'
 import GeoPicker from './GeoPicker.vue'
@@ -54,7 +54,7 @@ watch(() => groups.value.map(groupKey), (next, previous = []) => {
 watch(personal, () => { exported.value = '' })
 
 async function request<T>(command: string, args: Record<string, unknown> = {}) {
-  return bridge.invoke<T>(command, { scope: 'active', workspaceId: props.workspaceId, ...args })
+  return workspaceCommand<T>(props.workspaceId, command, args)
 }
 
 async function evaluate(work: () => Promise<void>, failure: string, success?: string) {

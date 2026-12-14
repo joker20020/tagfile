@@ -1,6 +1,6 @@
 [project]
 name = "tagfile"
-version = "0.3.2"
+version = "0.3.3"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "serpens-desktop==0.4.0",
@@ -21,7 +21,7 @@ dependencies = [
 dev = ["pytest>=9"]
 
 [tool.uv.sources]
-serpens-updater = { path = "../vendor/serpens-updater" }
+serpens-updater = { path = "../vendor/serpens_updater-0.1.0-py3-none-any.whl" }
 
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib"

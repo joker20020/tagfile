@@ -3,7 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { Close, CopyDocument, FullScreen, Minus } from '@element-plus/icons-vue'
 import { isSerpens } from '@serpens-app/api/core'
 import { getCurrentWindow, type ResizeDirection } from '@serpens-app/api/window'
-import { bridge } from '../services/bridge'
+import { invoke } from '@serpens-app/api/core'
 import { notify } from '../services/notify'
 import { removeTrayListener, trayEnabled, updateTrayPreference } from '../services/tray'
 import logo from '../../src-serpens/icons/tagfile.png'
@@ -34,7 +34,7 @@ function toggle() {
 }
 function minimize() {
   void control(async () => {
-    if (!await bridge.invoke<boolean>('desktop.minimize', { scope: 'main' })) throw new Error('Minimize failed')
+    if (!await invoke<boolean>('desktop.minimize', { scope: 'main' })) throw new Error('Minimize failed')
   })
 }
 

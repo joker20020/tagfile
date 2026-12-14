@@ -1,11 +1,8 @@
 import json
-import os
-from pathlib import Path
 import sys
 import wave
 
 import pytest
-from serpens.config import ProjectConfig
 
 from tagfile.app import create_app
 from tagfile.workspace.registry import WorkspaceRegistry
@@ -13,15 +10,9 @@ from tagfile.workspace.registry import WorkspaceRegistry
 
 @pytest.mark.parametrize("mode", ["brownfield", "isolation"])
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
-def test_real_webview_renders_text_and_loads_media(mode, tmp_path):
+def test_real_webview_renders_text_and_loads_media(mode, tmp_path, windows_host):
     import av
     from PIL import Image
-    from serpens.host.windows import WindowsApp
-
-    loader = os.environ.get("SERPENS_WEBVIEW2_LOADER")
-    if not loader:
-        pytest.skip("Set SERPENS_WEBVIEW2_LOADER for real WebView2 tests")
-    project = Path(__file__).resolve().parents[2]
     folder = tmp_path / "space"
     folder.mkdir()
     (folder / "note.txt").write_text("# A Markdown heading\n\n**Bold**", encoding="utf-8")
@@ -41,9 +32,7 @@ def test_real_webview_renders_text_and_loads_media(mode, tmp_path):
     device = tmp_path / "device"
     WorkspaceRegistry(device).open(folder)
     app = create_app(device_dir=device)
-    app._bind_desktop(ProjectConfig.load(project, mode=mode))
-    with WindowsApp(Path(loader), project, tmp_path / "webview", mode,
-                    commands=app.commands, topics=app.topics, visible=True) as host:
+    with windows_host(app, visible=True) as host:
         window = host.windows["main"]
 
         def select(path):

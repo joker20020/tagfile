@@ -1,11 +1,8 @@
 import json
-import os
-from pathlib import Path
 import sys
 from uuid import uuid4
 
 import pytest
-from serpens.config import ProjectConfig
 
 from tagfile.app import create_app
 from tagfile.workspace.registry import WorkspaceRegistry
@@ -13,12 +10,7 @@ from tagfile.workspace.registry import WorkspaceRegistry
 
 @pytest.mark.parametrize("mode", ["brownfield", "isolation"])
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
-def test_dual_pane_copies_in_both_directions_and_opens_a_bottom_panel(mode, tmp_path):
-    from serpens.host.windows import WindowsApp
-
-    loader = os.environ.get("SERPENS_WEBVIEW2_LOADER")
-    if not loader:
-        pytest.skip("Set SERPENS_WEBVIEW2_LOADER for real WebView2 tests")
+def test_dual_pane_copies_in_both_directions_and_opens_a_bottom_panel(mode, tmp_path, windows_host):
     root = tmp_path / "workspace"
     left, right = root / "项目", root / "归档"
     inbox = left / "收件"
@@ -34,10 +26,7 @@ def test_dual_pane_copies_in_both_directions_and_opens_a_bottom_panel(mode, tmp_
     [plan] = store.list_entries("项目", 0, 20, "计划.txt")["entries"]
     store.tag(plan["id"], "跟进", str(uuid4()), plan["revision"])
     app = create_app(device_dir=tmp_path / "device")
-    project = Path(__file__).resolve().parents[2]
-    app._bind_desktop(ProjectConfig.load(project, mode=mode))
-    with WindowsApp(Path(loader), project, tmp_path / "webview", mode,
-                    commands=app.commands, topics=app.topics, visible=True) as host:
+    with windows_host(app, visible=True) as host:
         window = host.windows["main"]
 
         def has(selector):
@@ -118,12 +107,7 @@ def test_dual_pane_copies_in_both_directions_and_opens_a_bottom_panel(mode, tmp_
 
 @pytest.mark.parametrize("mode", ["brownfield", "isolation"])
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
-def test_file_context_menu_and_sidebar(mode, tmp_path):
-    from serpens.host.windows import WindowsApp
-
-    loader = os.environ.get("SERPENS_WEBVIEW2_LOADER")
-    if not loader:
-        pytest.skip("Set SERPENS_WEBVIEW2_LOADER for real WebView2 tests")
+def test_file_context_menu_and_sidebar(mode, tmp_path, windows_host):
     root = tmp_path / "workspace"
     target = root / "归档"
     target.mkdir(parents=True)
@@ -131,11 +115,8 @@ def test_file_context_menu_and_sidebar(mode, tmp_path):
     device = tmp_path / "device"
     WorkspaceRegistry(device).open(root)
     app = create_app(device_dir=device)
-    project = Path(__file__).resolve().parents[2]
 
-    app._bind_desktop(ProjectConfig.load(project, mode=mode))
-    with WindowsApp(Path(loader), project, tmp_path / "webview", mode,
-                    commands=app.commands, topics=app.topics, visible=True) as host:
+    with windows_host(app, visible=True) as host:
         window = host.windows["main"]
 
         def visible(selector):
@@ -241,12 +222,7 @@ def test_file_context_menu_and_sidebar(mode, tmp_path):
 
 @pytest.mark.parametrize("mode", ["brownfield", "isolation"])
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
-def test_panes_open_different_workspaces_and_transfer_entries(mode, tmp_path):
-    from serpens.host.windows import WindowsApp
-
-    loader = os.environ.get("SERPENS_WEBVIEW2_LOADER")
-    if not loader:
-        pytest.skip("Set SERPENS_WEBVIEW2_LOADER for real WebView2 tests")
+def test_panes_open_different_workspaces_and_transfer_entries(mode, tmp_path, windows_host):
     left, right = tmp_path / "项目甲", tmp_path / "项目乙"
     left.mkdir()
     right.mkdir()
@@ -259,11 +235,8 @@ def test_panes_open_different_workspaces_and_transfer_entries(mode, tmp_path):
     [entry] = left_store.list_entries("", 0, 10)["entries"]
     left_store.tag(entry["id"], "保留标签", str(uuid4()), entry["revision"])
     app = create_app(device_dir=device)
-    project = Path(__file__).resolve().parents[2]
 
-    app._bind_desktop(ProjectConfig.load(project, mode=mode))
-    with WindowsApp(Path(loader), project, tmp_path / "webview", mode,
-                    commands=app.commands, topics=app.topics, visible=True) as host:
+    with windows_host(app, visible=True) as host:
         window = host.windows["main"]
 
         def visible(selector):

@@ -17,7 +17,11 @@ def verify(host):
     host.wait(lambda: tray.evaluate("document.querySelectorAll('.tray-menu button').length === 2"),
               "tray menu mounted")
     assert not tray.evaluate("Boolean(document.querySelector('#choose-folder'))")
-    assert main.evaluate('document.querySelector("#choose-folder").textContent.trim()') == "打开文件夹"
+    assert main.evaluate('document.querySelector("#choose-folder").textContent.trim()') in {
+        "打开文件夹", "在左栏打开文件夹", "在右栏打开文件夹",
+    }
+    for window in (main, tray):
+        assert window.evaluate("document.querySelector('#serpens-startup')?.hidden === true")
     assert main.session.ready
     assert smart_tag("geo", value="31.2,121.5,PlusCode")
     assert smart_tag("geo", value="31.2,121.5,MGRS")

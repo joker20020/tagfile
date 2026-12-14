@@ -1,21 +1,21 @@
-import sys
-from threading import Lock, RLock
+from threading import RLock
 from weakref import WeakKeyDictionary
 
 from serpens import App
 
 from .desktop_settings import register_tray_settings
+from .file_commands import register_files
 from .integrations import register_integrations
 from .jobs import Jobs
 from .local_commands import register_local
-from .preview import describe_preview, read_preview_chunk
+from .platform.picker import create_picker
 from .workspace.registry import WorkspaceRegistry, default_device_dir
 from .workspace.watch import WorkspaceWatch
 
 
 def create_app(*, pick_folder=None, device_dir=None) -> App:
     app = App()
-    dialog_lock = Lock()
+    pick_external = create_picker(pick_folder)
     view_lock = RLock()
     device_dir = device_dir or default_device_dir()
     register_tray_settings(app, device_dir)
@@ -74,26 +74,6 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
 
     def require_workspace(context, workspace_id):
         return require_workspaces(context, workspace_id)[0]
-
-    def pick_external(kind, context):
-        if not dialog_lock.acquire(blocking=False):
-            raise RuntimeError("已有一个文件选择器打开")
-        try:
-            context.check_cancelled()
-            if kind == "directory" and pick_folder:
-                selected = pick_folder()
-            elif sys.platform == "win32":
-                from .platform.windows import choose_file, choose_folder
-
-                selected = (choose_folder if kind == "directory" else choose_file)()
-            else:
-                from .platform.linux import choose_file, choose_folder
-
-                selected = (choose_folder if kind == "directory" else choose_file)(check_cancelled=context.check_cancelled)
-            context.check_cancelled()
-            return selected
-        finally:
-            dialog_lock.release()
 
     def command(command_name, permission, **params):
         return app.command(command_name, permission=permission, scope="scope",
@@ -212,102 +192,13 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
                 set_current(context, next(iter((slots or {}).values()), None))
             return {"removed": workspaceId}
 
-    @command("entries.list", "workspace:read", workspaceId=str, directory=str, offset=int, limit=int, query=str)
-    def entries(*, scope, workspaceId, directory, offset, limit, query, context):
-        with view_lock:
-            store = require_workspace(context, workspaceId)
-        if context.app and store.root.is_dir():
-            def changed():
-                try:
-                    if not registry.get(workspaceId).available:
-                        return
-                except KeyError:
-                    return
-                context.app.emit("workspace.changed", {"scope": "active", "workspaceId": workspaceId})
-                try:
-                    service = analysis()
-                    for rule in service.rules(workspaceId):
-                        if rule["background"]:
-                            service.analyze(workspaceId, [], directory_id=rule["directoryId"], background=True)
-                except (ImportError, OSError, RuntimeError, KeyError, ValueError):
-                    pass
-
-            try:
-                watcher.watch(workspaceId, store.root, changed)
-            except OSError:
-                pass  # Explicit refresh is available on unsupported volumes.
-        virtual = ()
-        if (device_dir / "sync" / "spaces" / workspaceId / "membership.json").is_file():
-            virtual = [item for item in synchronization().status(workspaceId)["entries"]
-                       if item["contentState"] == "notDownloaded"]
-        page = store.list_entries(directory, offset, limit, query, virtual=virtual)
-        context.check_cancelled()
-        with view_lock:
-            if permits_workspace(context, workspaceId) and not query:
-                registry.remember(workspaceId, directory)
-        return page
-
-    @command("entries.searchSpaces", "workspace:read", workspaceIds=list, query=str, offset=int, limit=int)
-    def search_spaces(*, scope, workspaceIds, query, offset, limit, context):
-        if not query.strip() or not 1 <= limit <= 256 or offset < 0 or len(workspaceIds) > 32:
-            raise ValueError("请输入搜索内容并选择工作空间")
-        rows, total = [], 0
-        for workspace_id in dict.fromkeys(workspaceIds):
-            context.check_cancelled()
-            workspace = registry.get(workspace_id)
-            if not workspace.available:
-                continue
-            store = registry.store(workspace_id)
-            next_page = 0
-            while next_page is not None and next_page < offset + limit:
-                context.check_cancelled()
-                result = store.list_entries("", next_page, min(256, offset + limit - next_page), query)
-                if next_page == 0:
-                    total += result["total"]
-                rows.extend({**entry, "workspaceId": workspace.id, "workspaceName": workspace.root.name}
-                            for entry in result["entries"])
-                next_page = result["nextOffset"]
-        rows.sort(key=lambda row: (not row["directory"], row["path"].casefold(), row["path"], row["workspaceId"]))
-        return {"entries": rows[offset:offset + limit], "total": total,
-                "nextOffset": offset + limit if offset + limit < total else None}
-
-    @command("entries.preview", "workspace:read", workspaceId=str, entryId=str)
-    def preview(*, scope, workspaceId, entryId, context):
-        with view_lock:
-            return {"text": require_workspace(context, workspaceId).preview(entryId)}
-
-    @command("files.preview", "workspace:read", workspaceId=str, entryId=str, path=str)
-    def file_preview(*, scope, workspaceId, entryId, path, context):
-        with view_lock:
-            store = require_workspace(context, workspaceId)
-            return describe_preview(store.preview_path(entryId, path))
-
-    @command("files.previewChunk", "workspace:read", workspaceId=str, entryId=str, path=str, version=str, offset=int)
-    def file_preview_chunk(*, scope, workspaceId, entryId, path, version, offset, context):
-        with view_lock:
-            store = require_workspace(context, workspaceId)
-            return read_preview_chunk(store.preview_path(entryId, path), version, offset)
-
-    @command("entries.open", "workspace:open", workspaceId=str, entryId=str)
-    def open_entry(*, scope, workspaceId, entryId, context):
-        with view_lock:
-            require_workspace(context, workspaceId).open_entry(entryId)
-        return {"opened": True}
-
-    @command("tags.apply", "workspace:edit", workspaceId=str, entryId=str,
-             tag=str, remove=bool, operationId=str, expectedRevision=int)
-    def tag(*, scope, workspaceId, entryId, tag, remove, operationId, expectedRevision, context):
-        with view_lock:
-            return require_workspace(context, workspaceId).tag(entryId, tag, operationId, expectedRevision, remove=remove)
-
-    @command("fields.set", "workspace:edit", workspaceId=str, entryId=str,
-             name=str, value=str, operationId=str, expectedRevision=int)
-    def set_field(*, scope, workspaceId, entryId, name, value, operationId, expectedRevision, context):
-        with view_lock:
-            return require_workspace(context, workspaceId).field(entryId, name, value, operationId, expectedRevision)
-
     register_local(command, require_workspace, jobs, pick_external, device_dir, require_workspaces)
     synchronization, analysis = register_integrations(
         command, registry, jobs, device_dir, require_workspace, pick_external, open_workspace,
+    )
+    register_files(
+        command, registry=registry, device_dir=device_dir, watcher=watcher, view_lock=view_lock,
+        require_workspace=require_workspace, permits_workspace=permits_workspace,
+        synchronization=synchronization, analysis=analysis,
     )
     return app

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Connection, Download, FolderOpened, Link, Lock, Monitor, Plus, Refresh, Search, Setting, Warning } from '@element-plus/icons-vue'
-import { bridge } from '../services/bridge'
+import { integrationAction } from '../services/workspace'
 import { notify } from '../services/notify'
 
 interface Peer { deviceId: string; host: string; port: number; relay?: boolean }
@@ -45,8 +45,7 @@ const pendingFiles = computed(() => status.value?.entries.filter(row => row.cont
 const localCopies = computed(() => status.value?.entries.filter(row => row.contentState === 'available').slice(0, 100) ?? [])
 
 async function send<T>(action: string, values: Record<string, unknown> = {}, space = false): Promise<T> {
-  const args = { scope: 'active', action, values, ...(space ? { workspaceId: props.workspaceId } : {}) }
-  return bridge.invoke<T>(space ? 'sync.workspace' : 'sync.device', args, { timeoutMs: 180_000 })
+  return integrationAction<T>('sync', action, values, space ? props.workspaceId : undefined)
 }
 
 async function run(work: () => Promise<void>) {

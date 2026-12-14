@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { getCurrentWindow } from '@serpens-app/api/window'
-import { bridge } from './bridge'
+import { invoke } from '@serpens-app/api/core'
 import { notify } from './notify'
 
 export const trayEnabled = ref<boolean>()
@@ -30,8 +30,8 @@ export async function updateTrayPreference(enabled?: boolean) {
   trayError.value = ''
   try {
     const { enabled: saved } = enabled === undefined
-      ? await bridge.invoke<{ enabled: boolean }>('settings.tray.get', { scope: 'device' })
-      : await bridge.invoke<{ enabled: boolean }>('settings.tray.set', { scope: 'device', enabled })
+      ? await invoke<{ enabled: boolean }>('settings.tray.get', { scope: 'device' })
+      : await invoke<{ enabled: boolean }>('settings.tray.set', { scope: 'device', enabled })
     if (saved && !unsubscribe) unsubscribe = await interceptClose()
     if (!saved) await removeTrayListener()
     trayEnabled.value = saved

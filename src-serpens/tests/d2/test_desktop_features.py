@@ -1,11 +1,8 @@
 import json
-import os
-from pathlib import Path
 import sys
 from uuid import uuid4
 
 import pytest
-from serpens.config import ProjectConfig
 
 from tagfile.app import create_app
 from tagfile.workspace.registry import WorkspaceRegistry
@@ -13,13 +10,7 @@ from tagfile.workspace.registry import WorkspaceRegistry
 
 @pytest.mark.parametrize("mode", ["brownfield", "isolation"])
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
-def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path, monkeypatch):
-    from serpens.host.windows import WindowsApp
-
-    loader = os.environ.get("SERPENS_WEBVIEW2_LOADER")
-    if not loader:
-        pytest.skip("Set SERPENS_WEBVIEW2_LOADER for real WebView2 tests")
-    project = Path(__file__).resolve().parents[2]
+def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path, windows_host, monkeypatch):
     folder = tmp_path / "space"
     external = tmp_path / "archive"
     folder.mkdir()
@@ -36,9 +27,7 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
     opened = []
     monkeypatch.setattr("tagfile.workspace.links.open_default", opened.append)
     app = create_app(device_dir=device)
-    app._bind_desktop(ProjectConfig.load(project, mode=mode))
-    with WindowsApp(Path(loader), project, tmp_path / "webview", mode,
-                    commands=app.commands, topics=app.topics, visible=False) as host:
+    with windows_host(app, visible=False) as host:
         window = host.windows["main"]
 
         def click(selector, label, event="click"):
@@ -132,17 +121,11 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
 
 @pytest.mark.parametrize("mode", ["brownfield", "isolation"])
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
-def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path):
+def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path, windows_host):
     import ctypes as c
     from ctypes import wintypes as w
 
     from serpens.host.win32 import api, user, window_dpi
-    from serpens.host.windows import WindowsApp
-
-    loader = os.environ.get("SERPENS_WEBVIEW2_LOADER")
-    if not loader:
-        pytest.skip("Set SERPENS_WEBVIEW2_LOADER for real WebView2 tests")
-    project = Path(__file__).resolve().parents[2]
     folder = tmp_path / "资料"
     folder.mkdir()
     (folder / "项目笔记.txt").write_text("任务记录", encoding="utf-8")
@@ -150,9 +133,7 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path):
     WorkspaceRegistry(device).open(folder)
     app = create_app(device_dir=device)
     resize = api(user, "SetWindowPos", w.BOOL, w.HWND, w.HWND, c.c_int, c.c_int, c.c_int, c.c_int, w.UINT)
-    app._bind_desktop(ProjectConfig.load(project, mode=mode))
-    with WindowsApp(Path(loader), project, tmp_path / "webview", mode,
-                    commands=app.commands, topics=app.topics, visible=True) as host:
+    with windows_host(app, visible=True) as host:
         main = host.windows["main"]
         scale = window_dpi(main.hwnd) / 96
 

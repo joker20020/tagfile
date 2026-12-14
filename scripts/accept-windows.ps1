@@ -132,10 +132,6 @@ function Build-Candidate {
         if ($Python) { $sync += @('--python', $Python) }
         Assert-Command 'uv-sync' $uv $sync
         $report.checks.locked_dependencies = 'passed'
-        if (-not $env:SERPENS_WEBVIEW2_LOADER) {
-            $env:SERPENS_WEBVIEW2_LOADER = & $uv run --locked python -c "from importlib.resources import files; print(files('serpens.host').joinpath('webview2_sdk', 'WebView2Loader.dll'))"
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $env:SERPENS_WEBVIEW2_LOADER)) { throw 'The locked Serpens wheel has no bundled WebView2 loader.' }
-        }
         foreach ($ipc in @('brownfield', 'isolation')) {
             Assert-Command "verify-$ipc" $npm @('--prefix', $repo, 'run', 'serpens', '--', 'dev', '--verify', '--mode', $ipc)
         }

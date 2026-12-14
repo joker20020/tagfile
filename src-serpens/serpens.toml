@@ -1,7 +1,8 @@
 [app]
 id = "tagfile"
-version = "0.3.2"
+version = "0.3.3"
 title = "Tagfile"
+startup_timeout_ms = 45000
 entry = "tagfile.app:create_app"
 verify = "tagfile.verify:verify"
 windows = ["main", "tray"]
@@ -19,6 +20,10 @@ exit_label = "退出 Tagfile"
 [app.icon]
 windows = "icons/tagfile.ico"
 linux = "icons/tagfile.png"
+
+[runtime]
+# The typed updater client uses the project timeout for its 30 s manifest check.
+request_timeout_ms = 35000
 
 [plugins.updater]
 distribution = "serpens-updater"

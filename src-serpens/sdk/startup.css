@@ -1,0 +1,16 @@
+#serpens-startup {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  color-scheme: light dark;
+  color: CanvasText;
+  background: Canvas;
+  font: 14px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+#serpens-startup[hidden] { display: none; }
+#serpens-startup strong { font-size: 24px; font-weight: 650; }
+#serpens-startup [role="status"] { opacity: 0.72; }

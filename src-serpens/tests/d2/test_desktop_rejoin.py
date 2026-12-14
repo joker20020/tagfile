@@ -1,7 +1,7 @@
 from time import monotonic, sleep
 
 import pytest
-from serpens.runtime import CommandContext
+from serpens import CommandContext
 
 from tagfile.app import create_app
 from tagfile.sync.service import SyncService

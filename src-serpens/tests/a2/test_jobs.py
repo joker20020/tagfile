@@ -2,7 +2,7 @@ from threading import Event
 from uuid import uuid4
 
 import pytest
-from serpens.runtime import CommandContext
+from serpens import CommandContext
 
 from tagfile.app import create_app
 from tagfile.jobs import Jobs

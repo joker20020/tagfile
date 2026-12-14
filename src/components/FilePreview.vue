@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { bridge } from '../services/bridge'
+import { invoke } from '@serpens-app/api/core'
 
 const props = defineProps<{
   workspaceId: string
@@ -53,7 +53,7 @@ watch(
     const args = { scope: 'active', workspaceId, entryId, path: externalPath ?? '' }
     const options = { signal, timeoutMs: 30_000 }
     try {
-      const description = await bridge.invoke<Preview>('files.preview', args, options)
+      const description = await invoke<Preview>('files.preview', args, options)
       if (signal.aborted) return
       preview.value = description
       if (!('chunkSize' in description)) return
@@ -66,7 +66,7 @@ watch(
         const count = Math.min(parallelReads, Math.ceil((size - start) / chunkSize))
         const batch = await Promise.all(Array.from({ length: count }, async (_, index) => {
           const offset = start + index * chunkSize
-          const reply = await bridge.invoke<{ data: string }>('files.previewChunk', { ...args, version, offset }, options)
+          const reply = await invoke<{ data: string }>('files.previewChunk', { ...args, version, offset }, options)
           const data = decoded(reply.data)
           if (data.byteLength !== Math.min(chunkSize, size - offset)) throw new Error('Incomplete preview chunk')
           return data

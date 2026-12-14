@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { Check, Connection, Document, FolderOpened, List, Lock, MagicStick, Refresh, Setting, VideoCamera, View, Warning } from '@element-plus/icons-vue'
-import { bridge } from '../services/bridge'
+import { integrationAction } from '../services/workspace'
 import { notify } from '../services/notify'
 
 interface Model { endpoint: string; model: string; hasKey: boolean }
@@ -75,8 +75,7 @@ let videoProbeVersion = 0
 let previewVersion = 0
 
 async function call<T>(action: string, values: Record<string, unknown> = {}, workspace = false) {
-  const args = { scope: 'active', action, values, ...(workspace ? { workspaceId: props.workspaceId } : {}) }
-  return bridge.invoke<T>(workspace ? 'ai.workspace' : 'ai.settings', args, { timeoutMs: 180_000 })
+  return integrationAction<T>('ai', action, values, workspace ? props.workspaceId : undefined)
 }
 
 async function run(work: () => Promise<void>) {

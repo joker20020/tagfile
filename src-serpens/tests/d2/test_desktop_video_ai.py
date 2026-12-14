@@ -1,11 +1,8 @@
 from dataclasses import replace
 import json
-import os
-from pathlib import Path
 import sys
 
 import pytest
-from serpens.config import ProjectConfig
 
 from tagfile.app import create_app
 from tagfile.workspace.registry import WorkspaceRegistry
@@ -13,21 +10,14 @@ from tagfile.workspace.registry import WorkspaceRegistry
 
 @pytest.mark.parametrize("mode", ["brownfield", "isolation"])
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
-def test_video_analysis_ui_approves_only_the_current_preview_range(mode, tmp_path):
-    from serpens.host.windows import WindowsApp
-
-    loader = os.environ.get("SERPENS_WEBVIEW2_LOADER")
-    if not loader:
-        pytest.skip("Set SERPENS_WEBVIEW2_LOADER for real WebView2 tests")
-    project = Path(__file__).resolve().parents[2]
+def test_video_analysis_ui_approves_only_the_current_preview_range(mode, tmp_path, windows_host):
     root = tmp_path / "workspace"
     root.mkdir()
     (root / "clip.mp4").touch()
     device = tmp_path / "device"
     WorkspaceRegistry(device).open(root)
     app = create_app(device_dir=device)
-    app._bind_desktop(ProjectConfig.load(project, mode=mode))
-    commands = dict(app.commands)
+    commands = app.commands
     previews, submissions = [], []
     frame_pngs = (
         "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGMULs5iYGAAAARnAPKONQdOAAAAAElFTkSuQmCC",
@@ -60,8 +50,7 @@ def test_video_analysis_ui_approves_only_the_current_preview_range(mode, tmp_pat
 
     commands["ai.settings"] = replace(commands["ai.settings"], handler=settings)
     commands["ai.workspace"] = replace(commands["ai.workspace"], handler=workspace)
-    with WindowsApp(Path(loader), project, tmp_path / "profile", mode,
-                    commands=commands, topics=app.topics, visible=False) as host:
+    with windows_host(app, visible=False) as host:
         window = host.windows["main"]
 
         def click(selector):

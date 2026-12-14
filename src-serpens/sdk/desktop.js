@@ -23,7 +23,7 @@ const startup = document.querySelector("#serpens-startup");
 if (startup) {
   const timeout = setTimeout(() => {
     const status = startup.querySelector("[role=status]");
-    if (status) status.textContent = "The desktop connection is taking longer than expected.";
+    if (status) status.textContent = "桌面服务连接时间较长，请稍候。";
   }, /* serpens:startup_notice_ms */ 10000);
   bridge.ready.then(() => {
     clearTimeout(timeout);

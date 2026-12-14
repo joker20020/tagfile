@@ -2,17 +2,16 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { Download, Monitor, Moon, Refresh, Sunny } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
-import { bridge } from '../services/bridge'
+import { updater, type UpdateResult } from '@serpens-app/plugin-updater'
 import { trayEnabled, trayBusy, trayError, updateTrayPreference } from '../services/tray'
 import { type ThemePreference } from '../types/preferences'
 
 defineProps<{ theme: ThemePreference }>()
 const emit = defineEmits<{ theme: [preference: ThemePreference] }>()
 
-interface UpdateStatus { state: string; version: string; notes: string; error: string }
 type UpdateAction = 'check' | 'download' | 'install'
 const channel = 'stable'
-const status = ref<UpdateStatus>({ state: 'idle', version: '', notes: '', error: '' })
+const status = ref<UpdateResult>({ state: 'idle', version: '', notes: '', error: '' })
 const connection = ref<'loading' | 'available' | 'unconfigured' | 'error'>('loading')
 const action = ref<UpdateAction | null>(null)
 const requestError = ref('')
@@ -36,7 +35,7 @@ async function connectUpdater() {
   requestError.value = ''
   const revision = updateRevision
   try {
-    const initial = await bridge.invoke<UpdateStatus>('updater.status', { channel })
+    const initial = await updater.status(channel)
     if (disposed) return
     if (revision === updateRevision) status.value = initial
     connection.value = 'available'
@@ -59,10 +58,12 @@ async function runUpdate(command: UpdateAction) {
         await ElMessageBox.confirm(`安装 Tagfile ${version} 时应用会退出。请先完成正在进行的操作。`, '安装更新',
           { type: 'warning', confirmButtonText: '安装', cancelButtonText: '取消' })
       } catch { return }
+      status.value = await updater.install(channel, version)
+    } else if (command === 'download') {
+      status.value = await updater.download(channel, { timeoutMs: 1_210_000 })
+    } else {
+      status.value = await updater.check(channel)
     }
-    const payload = command === 'install' ? { channel, version } : { channel }
-    status.value = await bridge.invoke<UpdateStatus>(`updater.${command}`, payload,
-      { timeoutMs: command === 'download' ? 1_210_000 : 30_000 })
   } catch {
     requestError.value = { check: '检查更新失败，请稍后重试。', download: '下载更新失败，请稍后重试。',
       install: '安装程序未能启动，请重新检查更新。' }[command]
@@ -72,10 +73,10 @@ async function runUpdate(command: UpdateAction) {
 onMounted(async () => {
   const initialStatus = connectUpdater()
   try {
-    const stop = await bridge.listen('updater.changed', { channel }, payload => {
+    const stop = await updater.onChange(channel, payload => {
       if (disposed) return
       updateRevision++
-      status.value = payload as UpdateStatus
+      status.value = payload
     })
     if (disposed) await stop()
     else unsubscribe = stop

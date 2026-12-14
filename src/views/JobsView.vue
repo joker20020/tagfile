@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Box, Connection, CopyDocument, MagicStick, Refresh, Search } from '@element-plus/icons-vue'
-import { bridge } from '../services/bridge'
+import { workspaceCommand } from '../services/workspace'
 import { notify } from '../services/notify'
 
 interface Job {
@@ -70,7 +70,7 @@ async function refresh() {
   const revision = recordRevision
   polling.value = true
   try {
-    const jobs = await bridge.invoke<Job[]>('jobs.list', { scope: 'active', workspaceId })
+    const jobs = await workspaceCommand<Job[]>(workspaceId, 'jobs.list')
     if (version !== generation || revision !== recordRevision) return
     const finished = jobs.filter(job => job.status === 'completed' && !completedJobs.has(job.id))
     for (const job of finished) completedJobs.add(job.id)
@@ -98,7 +98,7 @@ async function cancel(id: string) {
   const version = generation
   action.value = { id, type: 'cancel' }
   try {
-    await bridge.invoke('jobs.cancel', { scope: 'active', workspaceId: props.workspaceId, jobId: id })
+    await workspaceCommand(props.workspaceId, 'jobs.cancel', { jobId: id })
     if (version === generation) await refresh()
   } catch {
     if (version === generation) notify('error', '未能取消任务，请重试。')
@@ -113,7 +113,7 @@ async function deleteRecord(id: string) {
   recordRevision += 1
   action.value = { id, type: 'delete' }
   try {
-    const deleted = await bridge.invoke<boolean>('jobs.delete', { scope: 'active', workspaceId: props.workspaceId, jobId: id })
+    const deleted = await workspaceCommand<boolean>(props.workspaceId, 'jobs.delete', { jobId: id })
     if (version !== generation) return
     if (deleted) {
       list.value = list.value.filter(job => job.id !== id)

@@ -3,7 +3,9 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, 
 import { ArrowDown, ArrowLeft, Close, CollectionTag, Connection, CopyDocument, Delete, Document, Edit, Expand, Fold, Folder,
   FolderAdd, Grid, Link, List, MagicStick, Moon, MoreFilled, Refresh, Scissor, Search, Setting, Sunny, Tickets, View } from '@element-plus/icons-vue'
 import { ElMessageBox, type DropdownInstance } from 'element-plus'
-import { bridge } from './services/bridge'
+import { workspaceCommand } from './services/workspace'
+import { listen } from '@serpens-app/api/event'
+import { invoke } from '@serpens-app/api/core'
 import { notify } from './services/notify'
 import CatalogPanel, { type Field } from './components/CatalogPanel.vue'
 import JobsView from './views/JobsView.vue'
@@ -178,7 +180,8 @@ function flushReload() {
 }
 
 function operate<T = unknown>(command: string, args: Record<string, unknown> = {}) {
-  return bridge.invoke<T>(command, { scope: 'active', workspaceId: workspaceId.value, ...args }, { timeoutMs: 180_000 })
+  const target = typeof args.workspaceId === 'string' ? args.workspaceId : workspaceId.value
+  return workspaceCommand<T>(target, command, args)
 }
 
 async function load(side: Side) {
@@ -207,7 +210,7 @@ async function load(side: Side) {
     return
   }
   const result = across.value && query
-    ? await bridge.invoke<Page>('entries.searchSpaces', {
+    ? await invoke<Page>('entries.searchSpaces', {
         scope: 'active', workspaceIds: spaces.value.filter(item => item.available).map(item => item.id),
         query, offset, limit: 100,
       }, { timeoutMs: 30_000 })
@@ -233,7 +236,7 @@ async function reloadAll() {
 }
 
 function listSpaces() {
-  return bridge.invoke<{ workspaces: Space[]; active: string | null; panes?: Partial<Record<Side, string>> }>(
+  return invoke<{ workspaces: Space[]; active: string | null; panes?: Partial<Record<Side, string>> }>(
     'workspace.list', { scope: 'active' })
 }
 
@@ -328,7 +331,7 @@ watch([workspaceId, () => active.value?.available], async ([id, available]) => {
 async function chooseFolder() {
   const side = focused.value
   await run(async () => {
-    const space = await bridge.invoke<Space | null>('workspace.choosePane', { action: 'open', side }, { timeoutMs: 180_000 })
+    const space = await invoke<Space | null>('workspace.choosePane', { action: 'open', side }, { timeoutMs: 180_000 })
       .catch(error => {
         if (error instanceof Error && error.message === 'NOT_FOUND') return null
         throw error
@@ -352,7 +355,7 @@ async function switchSpace(id: string, side = focused.value) {
 
 async function locateWorkspace(id: string) {
   await run(async () => {
-    const result = await bridge.invoke<Space | null>('workspace.locate', { action: 'open', workspaceId: id }, { timeoutMs: 180_000 })
+    const result = await invoke<Space | null>('workspace.locate', { action: 'open', workspaceId: id }, { timeoutMs: 180_000 })
       .catch(error => {
         if (error instanceof Error && error.message === 'NOT_FOUND') return null
         throw error
@@ -865,8 +868,8 @@ onMounted(async () => {
     void refreshWorkspaceStatus().catch(() => { /* The workspace page offers an explicit refresh. */ })
   }, 4000)
   try {
-    removeSubscription = await bridge.listen('workspace.changed', { scope: 'active' }, payload => {
-      if (visibleSides.value.some(side => paneSpaceId(side) === (payload as { workspaceId?: string }).workspaceId)) requestReload()
+    removeSubscription = await listen<{ workspaceId: string }>('workspace.changed', { scope: 'active' }, payload => {
+      if (visibleSides.value.some(side => paneSpaceId(side) === payload.workspaceId)) requestReload()
     })
   } catch { /* Explicit refresh remains available. */ }
 })

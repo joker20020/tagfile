@@ -1,7 +1,7 @@
 from concurrent.futures import CancelledError
 
 import pytest
-from serpens.runtime import CommandContext
+from serpens import CommandContext
 
 
 def test_picker_returns_unicode_path_and_cancel_has_no_selection(tmp_path):

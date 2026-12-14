@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Check, Document, Plus, Search } from '@element-plus/icons-vue'
-import { bridge } from '../services/bridge'
+import { workspaceCommand } from '../services/workspace'
 import { notify } from '../services/notify'
 
 export interface Field { id?: string; name: string; type: string; options: string[]; archived?: boolean }
@@ -96,9 +96,7 @@ function showPreview() {
   const values = definition.value
   clearPreview()
   return run(async (workspaceId, current) => {
-    const result = await bridge.invoke<Preview>('catalog.fieldPreview', {
-      scope: 'active', workspaceId, definition: values,
-    })
+    const result = await workspaceCommand<Preview>(workspaceId, 'catalog.fieldPreview', { definition: values })
     if (current()) preview.value = result
   }, '无法预览字段，请检查字段名称和选项。')
 }
@@ -111,12 +109,11 @@ function saveField(review?: Preview) {
     return
   }
   return run(async (workspaceId, current) => {
-    const scope = { scope: 'active', workspaceId }
     const result = review
-      ? await bridge.invoke<{ fields: Field[] }>('catalog.fieldConfirm', {
-          ...scope, definition: values, token: review.token,
+      ? await workspaceCommand<{ fields: Field[] }>(workspaceId, 'catalog.fieldConfirm', {
+          definition: values, token: review.token,
         })
-      : await bridge.invoke<{ fields: Field[] }>('catalog.update', { ...scope, action: 'field', values })
+      : await workspaceCommand<{ fields: Field[] }>(workspaceId, 'catalog.update', { action: 'field', values })
     if (!current()) return
     selectField(result.fields.find(field => field.name === values.name))
     if (review) {
