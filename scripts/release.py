@@ -78,6 +78,20 @@ def configure():
     config_path.write_text(tomlkit.dumps(config), encoding="utf-8")
 
 
+def verify_previous(path, version):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from serpens_updater.manifest import parse_manifest, version_tuple
+
+    public_key = Ed25519PublicKey.from_public_bytes(check_environment())
+    raw = path.read_bytes()
+    for platform in ("windows", "linux"):
+        for mode in ("brownfield", "isolation"):
+            target = f"{platform}-x86_64-{mode}"
+            previous = parse_manifest(raw, public_key, "tagfile", "stable", target)
+            if previous is None or version_tuple(previous.version) >= version_tuple(version):
+                raise ValueError(f"Expected an earlier signed release for {target}")
+
+
 def sign(directory, version):
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -111,6 +125,7 @@ def sign(directory, version):
         subprocess.run(
             [sys.executable, "-I", "-m", "serpens_updater", "sign", "--app", "tagfile",
              "--channel", "stable", "--version", version, "--private-key", str(private),
+             "--notes", str(ROOT / "docs" / "releases" / f"v{version}.md"),
              "--output", str(manifest), *artifacts], check=True,
         )
     for target in targets:
@@ -123,11 +138,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("configure")
+    commands.add_parser("verify-previous").add_argument("manifest", type=Path)
     commands.add_parser("sign").add_argument("directory", type=Path)
     args = parser.parse_args()
     version = release_version()
     if args.action == "configure":
         configure()
+    elif args.action == "verify-previous":
+        verify_previous(args.manifest, version)
     else:
         sign(args.directory.resolve(strict=True), version)
 

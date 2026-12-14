@@ -52,7 +52,8 @@ jobs:
           sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 dpkg
           (cd src-serpens && uv venv --python /usr/bin/python3 --system-site-packages && uv sync --locked --python /usr/bin/python3)
       - run: npm ci
-      - name: Enable the vendored updater and embed its public key
+      - run: npm test
+      - name: Enable the packaged updater and embed its public key
         run: uv run --project src-serpens --locked python scripts/release.py configure
       - name: Build Windows installer
         if: runner.os == 'Windows'
@@ -86,6 +87,12 @@ jobs:
           path: assets
       - name: Install the locked signing tool
         run: uv sync --project src-serpens --locked --no-dev --python /usr/bin/python3
+      - name: Check continuity with the current stable signing key
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --pattern latest.json --dir "$RUNNER_TEMP"
+          src-serpens/.venv/bin/python scripts/release.py verify-previous "$RUNNER_TEMP/latest.json"
       - name: Sign one manifest and verify all four installers
         env:
           TAGFILE_UPDATE_PRIVATE_KEY: ${{ secrets.TAGFILE_UPDATE_PRIVATE_KEY }}
@@ -97,7 +104,16 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft > "$RUNNER_TEMP/tagfile-draft"; then
             test "$(cat "$RUNNER_TEMP/tagfile-draft")" = true || { echo "Release already public"; exit 1; }
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Tagfile $GITHUB_REF_NAME" --generate-notes
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Tagfile $GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
           fi
           gh release upload "$GITHUB_REF_NAME" assets/* --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+      - name: Check the public stable update endpoint
+        run: |
+          for attempt in {1..12}; do
+            if curl -fsSL --max-time 25 "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/latest.json" -o "$RUNNER_TEMP/live.json" && cmp -s assets/latest.json "$RUNNER_TEMP/live.json"; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1

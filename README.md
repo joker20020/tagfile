@@ -2,7 +2,7 @@
 
 Tagfile 是一款面向 Windows 11 x64 的桌面文件管理器。打开任意文件夹作为工作空间，用标签和自定义字段整理文件，再按需同步到自己的其他设备。应用可以连接你选择的文本或多模态模型，生成标签和字段建议。
 
-**已发布版本为 [0.3.2](https://github.com/joker20020/tagfile/releases/tag/v0.3.2)。** 当前源码已升级到 Serpens 0.4.0，新增音频预览、自绘标题栏和托盘菜单。Windows 双机、真实模型端点和 Ubuntu 桌面验收见[分阶段验收记录](docs/superpowers/plans/2026-12-12-tagfile-implementation.md)。
+**已发布版本为 [0.3.3](https://github.com/joker20020/tagfile/releases/tag/v0.3.3)。** 本版升级到 Serpens 0.4.0，新增音频预览、自绘标题栏和托盘菜单。Windows 双机、真实模型端点和 Ubuntu 桌面验收见[分阶段验收记录](docs/superpowers/plans/2026-12-12-tagfile-implementation.md)。
 
 ## 主要功能
 
@@ -29,7 +29,11 @@ npm run serpens -- dev
 
 Ubuntu 请先安装 `python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0`，运行 `uv venv src-serpens/.venv --python /usr/bin/python3 --system-site-packages`，再运行上面的命令（同步时使用 `--python /usr/bin/python3`）。部分 Linux 桌面面板会接管托盘右键，此时可从面板的「Tagfile 菜单」入口打开自绘菜单。
 
-Serpens 桌面运行时从 PyPI 安装，CLI 和前端 API 从 npm 安装，三者均锁定为 0.4.0。更新插件使用 [Serpens 同版源码](https://github.com/joker20020/serpens/tree/f619c3d1401398352e0ebba5fcb7aa72e8e08d58/plugins/updater)，保存在 `vendor/serpens-updater/`，无需另行克隆框架仓库。
+可用 `npm run serpens -- dev --hmr` 启动 Vite 热更新。修改 Python 或桌面配置后需要重启。
+
+Serpens 桌面运行时从 PyPI 安装，CLI 和前端 API 从 npm 安装，三者均锁定为 0.4.0。更新功能使用 npm 的 `@serpens-app/plugin-updater` 和 [随仓库提供的 Python wheel](vendor/README.md)。无需克隆框架仓库。
+
+`npm ci` 自动应用[媒体策略补丁](patches/@serpens-app+cli+0.4.0.patch)。它只允许播放由本地文件创建的 `blob:` 音视频。禁用安装脚本会导致音视频预览不可用。
 
 从旧版源码目录升级时，旧脚本生成的 `src-serpens/brownfield/` 和 `src-serpens/isolation/` 可能没有 `.serpens-generated` 标记。首次使用新 CLI 前，将这两个旧输出目录移到项目外保留备份；CLI 将在下一次启动时重新生成所选模式的桌面资源。
 
@@ -41,7 +45,7 @@ Serpens 桌面运行时从 PyPI 安装，CLI 和前端 API 从 npm 安装，三�
 
 ## 测试与构建安装包
 
-从仓库根目录运行。原生窗口测试需先为相应模式编译 Vue 资源。Windows 可用 `scripts/accept-windows.ps1` 统一完成两个模式的界面验证、Loader 准备和选定模式的安装包构建。单独运行 pytest 时，对话框和真实 WebView2 用例通过 `SERPENS_WEBVIEW2_LOADER` 选择框架 wheel 中的 Loader。TagSpaces 官方 CLI 往返测试另外读取 `TAGSPACES_CLI_JS`。
+从仓库根目录运行。原生窗口测试需先为相应模式编译 Vue 资源。Windows 可用 `scripts/accept-windows.ps1` 统一完成两个模式的界面验证、Loader 准备和选定模式的安装包构建。pytest 默认使用框架 wheel 中的 WebView2 Loader，无需配置环境变量。TagSpaces 官方 CLI 往返测试另外读取 `TAGSPACES_CLI_JS`。
 
 ```powershell
 npm test

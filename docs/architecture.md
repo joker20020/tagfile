@@ -41,7 +41,7 @@
 | 本地存储与搜索 | **SQLite（Python sqlite3）、UTF-8 JSON** | SQLite 为目录、标签和自定义字段建立本机查询索引。JSON 保存工作空间的可移植记录、链接及变更历史。实际文件保留在用户的目录结构中。 |
 | 设备同步 | **Python 后台线程与有界作业、TCP、双向 TLS、cryptography、SHA-256** | Tagfile 自研协议交换变更记录和文件分块，负责设备授权、断点续传和离线合并。标准库 `ssl` 承担传输加密，cryptography 处理身份密钥和变更签名。 |
 | AI 文件理解 | **AgentScope 2.0（Python SDK）、Pillow、pypdfium2** | Tagfile 提取文本或图像，由 AgentScope 调用用户配置的模型并返回结构化标签和字段建议。Pillow 处理图片，pypdfium2 在独立进程中提取 PDF 文字或渲染页面。模型凭据由 Windows 凭据管理器保存。[AgentScope 2.0](https://agentscope.io/blog/agentscope-faq/) · [PDFium 进程与线程约束](https://pypdfium2.readthedocs.io/en/stable/python_api.html) |
-| 构建、测试与交付 | **npm、uv、pytest、Serpens CLI、NSIS、GitHub Releases** | npm 与 uv 分别锁定前端和 Python 依赖。发布采用 npm CLI 和 PyPI 桌面运行时。Tagfile 仓库包含本地已有的更新插件，安装包使用随包固定的公开密钥验证发行清单和安装文件。 |
+| 构建、测试与交付 | **npm、uv、pytest、Serpens CLI、NSIS、GitHub Releases** | npm 与 uv 分别锁定前端和 Python 依赖。发布采用 npm CLI 和 PyPI 桌面运行时。Tagfile 通过 npm 更新客户端调用锁定的 Python 插件 wheel，安装包使用随包固定的公开密钥验证发行清单和安装文件。 |
 
 Serpens 提供窗口、WebView2、IPC 和安装包构建能力。Tagfile 的 Vue 前端通过 Bridge 调用 Python 应用服务，Python 服务负责文件操作、同步与 AgentScope 2.0 分析作业。实施时在 `uv.lock` 中锁定通过验收的 `agentscope` 2.0.x 版本。
 
@@ -163,7 +163,9 @@ Tagfile 0.3.0 使用同步协议 1.1，握手验证两端支持墓碑清理与�
 
 ## 8. Serpens 接入与验证
 
-Tagfile 使用 npm 发布的 `@serpens-app/cli`、`@serpens-app/api` 和 PyPI 发布的 `serpens-desktop`，版本统一为 0.4.0。更新插件源码随应用仓库保存。下表是 Tagfile 的验收条件。先验证 Windows 安装包和真实 WebView2，再用独立的 Ubuntu 试验检验 Serpens 的跨平台能力。[Serpens 应用开发](https://github.com/joker20020/serpens/blob/main/docs/development.md) · [窗口与托盘](https://github.com/joker20020/serpens/blob/main/docs/windows-and-tray.md) · [发行与平台验收](https://github.com/joker20020/serpens/blob/main/docs/release.md)
+Tagfile 使用 npm 发布的 `@serpens-app/cli`、`@serpens-app/api` 和 PyPI 发布的 `serpens-desktop`，版本统一为 0.4.0。更新客户端为 npm 包 `@serpens-app/plugin-updater`，Python 插件为 `vendor/` 下的正式构建 wheel，由 uv 锁定 SHA-256。下表是 Tagfile 的验收条件。先验证 Windows 安装包和真实 WebView2，再用独立的 Ubuntu 试验检验 Serpens 的跨平台能力。[Serpens 应用开发](https://github.com/joker20020/serpens/blob/main/docs/development.md) · [窗口与托盘](https://github.com/joker20020/serpens/blob/main/docs/windows-and-tray.md) · [发行与平台验收](https://github.com/joker20020/serpens/blob/main/docs/release.md)
+
+项目直接使用官方 npm CLI。Vite 只扫描 Vue 入口，热更新与打包共用 Serpens 的资源生成流程。当前 CLI 缺少音视频策略，安装时由 `patch-package` 增加 `media-src blob:`。前端通过 `@serpens-app/api` 的 core、event、window 和 tray 模块访问宿主。`services/workspace.ts` 为文件、标签、后台任务、AI 和同步处理工作空间参数。Python 的 `app.py` 管理文档与窗格授权，`file_commands.py` 注册列表、搜索、预览和元数据命令，`platform/picker.py` 统一调度原生选择器。更新通道由 `@serpens-app/plugin-updater` 负责调用。
 
 主窗口和托盘菜单分别加载 Vue，按 Serpens 提供的窗口标签挂载各自的组件。主窗口负责工作空间、媒体预览和设备设置。托盘窗口只能读取自身标签、处理自身关闭事件和执行托盘动作。两者共享设备主题，监听本地存储和系统配色变更。
 
@@ -172,7 +174,7 @@ Serpens 0.4 的独立菜单窗口要求开启 `minimize_to_tray`。主窗口仅�
 | 边界 | 应用接法 | 验收证据 |
 | --- | --- | --- |
 | 启动与目录选择 | `serpens.toml` 指向返回 `App` 的工厂。主窗口用本地打包资源与默认 Brownfield；命令从原生选择器取得根句柄。本机路径只由宿主解析。 | Windows WebView2 能选择和重新打开含中文、空格的空间；选择器取消后仍停留在原空间。 |
-| IPC 与权限 | 用 `App.command`、`Bridge.invoke/listen` 和 `capabilities.toml`。预定义字符串 scope 用于静态能力；动态空间、会话和条目归属在后端再次验证。切换工作空间后撤销窗口在旧空间的条目句柄和视图订阅。文件内容以文本或受限预览呈现。 | 主窗口可改标；未获授权的窗口、旧会话或空间 A 的句柄无法写入空间 B。用相同业务命令在 Isolation 模式执行核心用例。 |
+| IPC 与权限 | 用 `App.command`、前端包的 `invoke` 和 `listen` 和 `capabilities.toml`。预定义字符串 scope 用于静态能力；动态空间、会话和条目归属在后端再次验证。切换工作空间后撤销窗口在旧空间的条目句柄和视图订阅。文件内容以文本或受限预览呈现。 | 主窗口可改标；未获授权的窗口、旧会话或空间 A 的句柄无法写入空间 B。用相同业务命令在 Isolation 模式执行核心用例。 |
 | 命令与资源 | 建议命令为 `workspace.list`、`workspace.choose`、`workspace.activate`、`workspace.forget`、`entries.list`、`tags.apply`、`fields.set`、`links.materialize`、`sync.share` 和 `ai.analyze`。变更命令带操作 ID 与预期修订；长任务返回作业 ID，支持查询、取消和订阅进度。列表使用分页，上限遵循 Serpens 每页 256 项。 | 真实 WebView 中浏览时同步和分析可继续；关闭、重载后旧句柄失效，可重新查询已持久化作业。取消迁入后原件仍可打开。 |
 | 后台与发行 | I/O 协程与有界线程池承担网络、扫描、分块，文档解析等重任务可通过受信任的进程命令执行。作业所有权归应用服务，页面订阅只负责展示。用锁定依赖构建 Windows 安装器。Ubuntu 实验单独构建 deb。 | 在安装包中重复“建空间 → 加标签 → AI 建议 → 两设备增量同步 → 重开重建索引”；记录平台、WebView 版本、IPC 模式、作业耗时、错误和最终文件哈希。 |
 

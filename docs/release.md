@@ -1,6 +1,6 @@
 # Tagfile 稳定版发行
 
-Tagfile 主框架和根目录的命令行工具分别锁定 PyPI 的 `serpens-desktop==0.2.0` 和 npm 的 `@serpens-app/cli@0.2.0`。Windows x64 WebView2 Loader 已由框架 wheel 提供。更新插件位于 `vendor/serpens-updater/`，来自上游 Serpens 提交 `cf243f2ff1f72301f516908034c23281da3fbe2a` 的 `plugins/updater`。uv 将仓库内的插件构建为普通 wheel，与框架一起安装。当前上游插件目录未附独立许可证文件。[插件源码](https://github.com/joker20020/serpens/tree/cf243f2ff1f72301f516908034c23281da3fbe2a/plugins/updater)
+桌面运行时使用 PyPI 的 `serpens-desktop==0.4.0`，前端使用 npm 的 `@serpens-app/cli@0.4.0`、`@serpens-app/api@0.4.0` 和 `@serpens-app/plugin-updater@0.1.0`。Windows x64 WebView2 Loader 随框架 wheel 提供。Python 更新插件直接安装[仓库锁定的 wheel](../vendor/README.md)，无需构建插件源码。
 
 ## 配置发行密钥
 
@@ -23,6 +23,6 @@ npm run serpens -- doctor
 npm run serpens -- dev
 ```
 
-发布前让 `package.json`、`src-serpens/pyproject.toml` 和 `src-serpens/serpens.toml` 使用同一个递增的三段版本号，并更新两份锁文件。将对应的 `vX.Y.Z` 标签推送到仓库时，GitHub Actions 构建 Windows NSIS 与 Ubuntu deb 的 Brownfield 和 Isolation 版本，将四份安装包写入同一份 Ed25519 签名清单，并逐目标验证签名，然后发布到该标签的 GitHub Release。工作流可以继续上传因网络失败而中断的草稿。签名失败时安装包仍可作为工作流工件检查。
+发布前让 `package.json`、`src-serpens/pyproject.toml` 和 `src-serpens/serpens.toml` 使用同一个递增的三段版本号，并更新两份锁文件。在 `docs/releases/vX.Y.Z.md` 写入不超过 4096 个字符的发布说明，GitHub Release 和应用内更新共用这份说明。将对应的 `vX.Y.Z` 标签推送到仓库时，GitHub Actions 构建 Windows NSIS 与 Ubuntu deb 的 Brownfield 和 Isolation 版本，将四份安装包写入同一份 Ed25519 签名清单，并逐目标验证签名，然后发布到该标签的 GitHub Release。签名前会验证上一稳定版的签名和版本递增，发布后会比对公开更新端点与已签名清单。工作流可以继续上传因网络失败而中断的草稿。签名失败时安装包仍可作为工作流工件检查。
 
 已安装的 Tagfile 访问 `https://github.com/joker20020/tagfile/releases/latest/download/latest.json`。自动更新要求 Release 资产可匿名通过 HTTPS 下载。客户端启动时和此后每小时检查，在用户请求后下载并校验安装包，经确认才开始安装。旧版本如果尚未内置此公钥和插件，首次升级需手动安装。Windows 使用当前用户安装，Ubuntu 安装会请求系统授权。[Tagfile Releases](https://github.com/joker20020/tagfile/releases)
