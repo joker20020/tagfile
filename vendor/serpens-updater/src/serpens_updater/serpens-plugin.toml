@@ -1,7 +1,7 @@
 id = "updater"
 plugin_api = 1
 command_api = 1
-platforms = ["windows", "linux"]
+platforms = ["windows", "linux", "macos"]
 
 [commands."updater.status"]
 input = { type = "object", properties = { channel = { type = "string" } }, required = ["channel"], additionalProperties = false }

@@ -46,7 +46,7 @@ def main():
             if target not in TARGETS or target in artifacts:
                 raise ValueError(f"Unknown or duplicate update target {target}")
             platform, _, mode = target.split("-")
-            suffix = "-setup.exe" if platform == "windows" else "-amd64.deb"
+            suffix = {"windows": "-setup.exe", "linux": "-amd64.deb", "macos": ".app.zip"}[platform]
             path = Path(filename)
             if path.name != f"{args.app}-{args.version}-{mode}{suffix}":
                 raise ValueError(f"{path.name} does not match the Serpens package for {target}")

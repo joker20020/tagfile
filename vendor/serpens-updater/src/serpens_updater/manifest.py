@@ -11,8 +11,10 @@ from cryptography.exceptions import InvalidSignature
 
 MAX_MANIFEST = 256 * 1024
 MAX_ARTIFACT = 2 * 1024**3
-TARGETS = {f"{platform}-x86_64-{mode}"
-           for platform in ("windows", "linux") for mode in ("brownfield", "isolation")}
+TARGETS = {f"{platform}-{arch}-{mode}"
+           for platform, arch in (("windows", "x86_64"), ("linux", "x86_64"),
+                                  ("macos", "x86_64"), ("macos", "arm64"))
+           for mode in ("brownfield", "isolation")}
 
 
 def version_tuple(value):

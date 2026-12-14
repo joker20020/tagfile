@@ -9,11 +9,11 @@ import sys
 
 
 def main():
-    parent, package, installed, filename, digest = sys.argv[1:]
+    parent, package, installed, filename, digest, timeout_ms = sys.argv[1:]
     waiter = select.poll()
     waiter.register(int(parent), select.POLLIN)
-    if not waiter.poll(60000):
-        print("The application did not exit within 60 seconds.")
+    if not waiter.poll(int(timeout_ms)):
+        print(f"The application did not exit within {timeout_ms} ms.")
         return 1
     os.close(int(parent))
 

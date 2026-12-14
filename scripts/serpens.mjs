@@ -15,7 +15,7 @@ export function allowLocalMedia(html) {
   if (imageRule < 0 || directives.some(rule => rule.startsWith('media-src '))) {
     throw new Error('Unexpected Serpens image or media policy')
   }
-  directives[imageRule] += ' blob:'
+  if (!directives[imageRule].split(' ').includes('blob:')) directives[imageRule] += ' blob:'
   directives.push('media-src blob:')
   return html.replace(meta, () => start + directives.join('; ') + end)
 }
@@ -35,13 +35,14 @@ function main(action, args) {
   const desktop = project.endsWith('src-serpens') ? project : join(project, 'src-serpens')
   const frontend = resolve(desktop, '..')
   const interpreter = join(desktop, '.venv', ...(process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python']))
-  const mode = values.mode ?? execute(interpreter, [
-    '-I', '-c', 'from pathlib import Path; from serpens.config import ProjectConfig; print(ProjectConfig.load(Path.cwd()).mode)',
-  ], { cwd: desktop, capture: true }).trim()
-  if (!['brownfield', 'isolation'].includes(mode)) throw new Error('Invalid Serpens IPC mode')
+  const settings = JSON.parse(execute(interpreter, [
+    '-I', '-c', 'import json, sys; from pathlib import Path; from serpens.config import ProjectConfig; ' +
+      'print(json.dumps(ProjectConfig.load(Path.cwd(), mode=sys.argv[1] or None).frontend_settings()))',
+    values.mode ?? '',
+  ], { cwd: desktop, capture: true }))
   execute(process.execPath, [process.env.npm_execpath, 'run', 'build'], { cwd: frontend })
-  stageAssets(join(frontend, 'dist'), desktop, mode)
-  const index = join(desktop, mode, 'index.html')
+  stageAssets(join(frontend, settings.frontendDist), desktop, settings)
+  const index = join(desktop, settings.mode, 'index.html')
   writeFileSync(index, allowLocalMedia(readFileSync(index, 'utf8')), 'utf8')
 
   const handled = new Set()

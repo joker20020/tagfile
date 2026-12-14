@@ -1,10 +1,21 @@
 import { Bridge } from "./bridge.js";
 
 const bridge = new Bridge();
+const resolveDirectory = (directory) => bridge.invoke("serpens.path.resolve", { directory });
 Object.defineProperty(window, "serpens", {
   value: Object.freeze({
     invoke: bridge.invoke.bind(bridge),
     listen: bridge.listen.bind(bridge),
+    path: Object.freeze({
+      appDataDir: () => resolveDirectory("app-data"),
+      appConfigDir: () => resolveDirectory("app-config"),
+      appCacheDir: () => resolveDirectory("app-cache"),
+      desktopDir: () => resolveDirectory("desktop"),
+      documentDir: () => resolveDirectory("documents"),
+      downloadDir: () => resolveDirectory("downloads"),
+      audioDir: () => resolveDirectory("music"),
+      videoDir: () => resolveDirectory("videos"),
+    }),
   }),
 });
 
@@ -13,7 +24,7 @@ if (startup) {
   const timeout = setTimeout(() => {
     const status = startup.querySelector("[role=status]");
     if (status) status.textContent = "The desktop connection is taking longer than expected.";
-  }, 10000);
+  }, /* serpens:startup_notice_ms */ 10000);
   bridge.ready.then(() => {
     clearTimeout(timeout);
     startup.hidden = true;

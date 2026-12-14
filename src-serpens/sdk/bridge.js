@@ -67,7 +67,7 @@ export class Bridge {
   }
 
   #request(message, onResult, options = {}) {
-    const { signal, timeoutMs = 5000 } = options;
+    const { signal, timeoutMs = /* serpens:request_timeout_ms */ 5000 } = options;
     return new Promise((resolve, reject) => {
       let id;
       const settle = (callback, value) => {

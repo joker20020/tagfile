@@ -2,6 +2,7 @@
 
 import base64
 from dataclasses import dataclass
+from functools import partial
 import hashlib
 from http.client import HTTPException
 import logging
@@ -26,9 +27,11 @@ class HTTPSRedirect(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def fetch_https(url):
+def fetch_https(url, *, timeout=None):
+    if timeout is None:
+        timeout = Settings.request_timeout_seconds
     request = Request(https_url(url), headers={"User-Agent": "Serpens-Updater/1"})
-    return build_opener(HTTPSRedirect()).open(request, timeout=10)
+    return build_opener(HTTPSRedirect()).open(request, timeout=timeout)
 
 
 @dataclass(frozen=True)
@@ -38,6 +41,10 @@ class Settings:
     channel: str
     interval_seconds: int
     auto_download: bool
+    request_timeout_seconds: int = 10
+    manifest_timeout_seconds: int = 30
+    download_timeout_seconds: int = 1200
+    package_check_timeout_seconds: int = 10
 
     @classmethod
     def load(cls, path: Path):
@@ -53,17 +60,24 @@ class Settings:
         if type(interval) is not int or not 60 <= interval <= 86400 or type(auto_download) is not bool:
             raise ValueError("Invalid update interval or auto_download setting")
         key = Ed25519PublicKey.from_public_bytes(base64.b64decode(data["public_key"], validate=True))
-        return cls(tuple(map(https_url, endpoints)), key, channel, interval, auto_download)
+        timeouts = {}
+        for name in ("request_timeout_seconds", "manifest_timeout_seconds",
+                     "download_timeout_seconds", "package_check_timeout_seconds"):
+            value = data.get(name, getattr(cls, name))
+            if type(value) is not int or not 1 <= value <= 86400:
+                raise ValueError(f"Invalid {name}")
+            timeouts[name] = value
+        return cls(tuple(map(https_url, endpoints)), key, channel, interval, auto_download, **timeouts)
 
 
 class Updater:
-    def __init__(self, settings, app_id, current, target, cache, *, fetch=fetch_https, on_change=None):
+    def __init__(self, settings, app_id, current, target, cache, *, fetch=None, on_change=None):
         self.settings = settings
         self.app_id = app_id
         self.current = version_tuple(current)
         self.target = target
         self.cache = cache
-        self.fetch = fetch
+        self.fetch = fetch if fetch is not None else partial(fetch_https, timeout=settings.request_timeout_seconds)
         self.on_change = on_change
         self._operation = Lock()
         self._stop = Event()
@@ -150,7 +164,7 @@ class Updater:
 
     def _read_manifest(self, response):
         chunks = bytearray()
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + self.settings.manifest_timeout_seconds
         while len(chunks) <= MAX_MANIFEST:
             self._check_deadline(deadline)
             chunk = response.read1(min(65536, MAX_MANIFEST + 1 - len(chunks)))
@@ -174,9 +188,9 @@ class Updater:
                 return self._set("ready")
             self._set("downloading")
             release = self.release
-            suffix = ".exe" if self.target.startswith("windows-") else ".deb"
+            suffix = {"windows": ".exe", "linux": ".deb", "macos": ".app.zip"}[self.target.split("-")[0]]
             self.cache.mkdir(parents=True, exist_ok=True, mode=0o700)
-            deadline = time.monotonic() + 1200
+            deadline = time.monotonic() + self.settings.download_timeout_seconds
             digest, length = hashlib.sha256(), 0
             with tempfile.NamedTemporaryFile(dir=self.cache, prefix=f"{release.version}-",
                                              suffix=suffix, delete=False) as output:
