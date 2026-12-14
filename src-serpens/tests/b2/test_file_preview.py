@@ -69,7 +69,11 @@ def test_expanded_markdown_tables_stay_within_single_ipc_message(preview_workspa
     assert len(json.dumps(result)) < 65_000
 
 
-@pytest.mark.parametrize("suffix,kind,mime", [("webp", "image", "image/webp"), ("mp4", "video", "video/mp4")])
+@pytest.mark.parametrize("suffix,kind,mime", [
+    ("webp", "image", "image/webp"), ("mp4", "video", "video/mp4"),
+    ("MP3", "audio", "audio/mpeg"), ("wav", "audio", "audio/wav"), ("flac", "audio", "audio/flac"),
+    ("m4a", "audio", "audio/mp4"), ("opus", "audio", "audio/ogg"),
+])
 def test_media_chunks_are_bounded_and_allow_offsets(preview_workspace, suffix, kind, mime):
     root, _, invoke, params = preview_workspace
     filename = f"sample.{suffix}"
@@ -97,12 +101,17 @@ def test_external_preview_stays_within_the_authorized_binding_and_pane(preview_w
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "notes.md").write_text("# Linked", encoding="utf-8")
+    (outside / "track.ogg").write_bytes(b"linked audio")
     (root / "private.txt").write_text("workspace file", encoding="utf-8")
     workspace = params("private.txt")["workspaceId"]
     selected.append(outside)
     link = invoke("links.choose", workspaceId=workspace, kind="directory", directory="", entryId="", operationId=str(uuid4()))
     args = {"workspaceId": workspace, "entryId": link["id"]}
     assert invoke("files.preview", **args, path="notes.md")["html"] == "<h1>Linked</h1>\n"
+    preview = invoke("files.preview", **args, path="track.ogg")
+    assert preview["kind"] == "audio"
+    chunk = invoke("files.previewChunk", **args, path="track.ogg", version=preview["version"], offset=0)
+    assert b64decode(chunk["data"]) == b"linked audio"
     with pytest.raises(ValueError):
         invoke("files.preview", **args, path="../workspace/private.txt")
     replacement = tmp_path / "replacement"
@@ -117,8 +126,13 @@ def test_unsupported_empty_and_oversize_media_have_explicit_status(preview_works
     root, _, invoke, params = preview_workspace
     (root / "unsafe.svg").write_text("<svg/>", encoding="utf-8")
     (root / "empty.jpg").touch()
+    (root / "empty.wav").touch()
+    with (root / "huge.flac").open("wb") as stream:
+        stream.truncate(64 * 1024 * 1024 + 1)
     with (root / "huge.webm").open("wb") as stream:
         stream.truncate(129 * 1024 * 1024)
     assert invoke("files.preview", **params("unsafe.svg"))["kind"] == "unsupported"
     assert invoke("files.preview", **params("empty.jpg"))["kind"] == "empty"
+    assert invoke("files.preview", **params("empty.wav"))["kind"] == "empty"
+    assert invoke("files.preview", **params("huge.flac")) == {"kind": "tooLarge", "limit": 64 * 1024 * 1024}
     assert invoke("files.preview", **params("huge.webm"))["kind"] == "tooLarge"

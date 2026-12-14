@@ -11,7 +11,7 @@ const props = defineProps<{
   name?: string
 }>()
 
-type Media = { kind: 'image' | 'video'; mime: string; size: number; chunkSize: number; version: string }
+type Media = { kind: 'image' | 'video' | 'audio'; mime: string; size: number; chunkSize: number; version: string }
 type Preview = Media
   | { kind: 'text' | 'markdown'; html: string; truncated: boolean }
   | { kind: 'empty' | 'unsupported' }
@@ -19,6 +19,7 @@ type Preview = Media
 
 const preview = ref<Preview>()
 const mediaUrl = ref('')
+const player = ref<HTMLMediaElement>()
 const loading = ref(false)
 const error = ref('')
 const progress = ref<number>()
@@ -38,6 +39,7 @@ watch(
     let objectUrl = ''
     onCleanup(() => {
       controller.abort()
+      player.value?.pause()
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     })
 
@@ -54,7 +56,7 @@ watch(
       const description = await bridge.invoke<Preview>('files.preview', args, options)
       if (signal.aborted) return
       preview.value = description
-      if (description.kind !== 'image' && description.kind !== 'video') return
+      if (!('chunkSize' in description)) return
 
       const { size, chunkSize, version, mime } = description
       const parts: ArrayBuffer[] = []
@@ -112,8 +114,10 @@ function mediaFailed(event: Event) {
         <p v-if="preview.truncated" class="file-preview-message">文本过长，仅显示文件开头。</p>
       </template>
       <img v-else-if="preview.kind === 'image' && mediaUrl" class="file-preview-image" :src="mediaUrl" :alt="name ?? '图片预览'" @error="mediaFailed">
-      <video v-else-if="preview.kind === 'video' && mediaUrl" class="file-preview-video" :src="mediaUrl" :aria-label="name ?? '视频预览'"
+      <video v-else-if="preview.kind === 'video' && mediaUrl" ref="player" class="file-preview-video" :src="mediaUrl" :aria-label="name ?? '视频预览'"
              controls playsinline preload="metadata" @error="mediaFailed" />
+      <audio v-else-if="preview.kind === 'audio' && mediaUrl" ref="player" class="file-preview-audio" :src="mediaUrl" :aria-label="name ?? '音频预览'"
+             controls preload="metadata" @error="mediaFailed" />
     </template>
   </el-card>
 </template>
@@ -129,6 +133,7 @@ function mediaFailed(event: Event) {
   object-fit: contain;
 }
 .file-preview-video { background: var(--el-color-black); }
+.file-preview-audio { display: block; width: 100%; }
 .file-preview-compact .file-preview-image, .file-preview-compact .file-preview-video { max-height: min(45vh, 320px); }
 .markdown-preview { margin: 0; max-height: min(60vh, 600px); overflow: auto; overflow-wrap: anywhere; line-height: 1.55; }
 .file-preview-compact .markdown-preview { max-height: min(45vh, 320px); }

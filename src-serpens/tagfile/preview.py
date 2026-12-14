@@ -15,8 +15,11 @@ _IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".w
            ".gif": "image/gif", ".bmp": "image/bmp", ".avif": "image/avif", ".ico": "image/x-icon"}
 _VIDEOS = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
            ".webm": "video/webm", ".ogv": "video/ogg", ".mkv": "video/x-matroska"}
+_AUDIO = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".aac": "audio/aac",
+          ".flac": "audio/flac", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg",
+          ".weba": "audio/webm"}
 _IMAGE_LIMIT = 24 * 1024 * 1024
-_VIDEO_LIMIT = 64 * 1024 * 1024
+_PLAYBACK_LIMIT = 64 * 1024 * 1024
 # Serpens caps each JSON reply at 64 KiB, including the envelope and encoding overhead.
 _TEXT_BYTES = 8 * 1024
 _CHUNK_BYTES = 40 * 1024
@@ -73,7 +76,9 @@ def _media(suffix):
     if suffix in _IMAGES:
         return "image", _IMAGES[suffix], _IMAGE_LIMIT
     if suffix in _VIDEOS:
-        return "video", _VIDEOS[suffix], _VIDEO_LIMIT
+        return "video", _VIDEOS[suffix], _PLAYBACK_LIMIT
+    if suffix in _AUDIO:
+        return "audio", _AUDIO[suffix], _PLAYBACK_LIMIT
     return None
 
 
