@@ -187,6 +187,13 @@ class WorkspaceStore:
     def preview(self, entry_id: str) -> str | None:
         return preview_text(self.entry_path(entry_id))
 
+    def preview_path(self, entry_id: str, relative: str) -> Path:
+        with self._lock:
+            path = self.entry_path(entry_id)
+            if relative or path.suffix.casefold() == ".taglink":
+                return self.links.preview_path(entry_id, relative)
+            return path
+
     def tag(self, entry_id: str, value: str, operation_id: str, expected: int, *, remove=False, source=None) -> dict:
         value = value.strip()
         if not value or len(value) > 128:

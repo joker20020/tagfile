@@ -1463,14 +1463,14 @@ wheels = [
 
 [[package]]
 name = "serpens-desktop"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
     { name = "tomlkit" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2a/7e/873f6f29cb13e3e4f0687de89d528ab985878bc7e1476af648de1acb4469/serpens_desktop-0.1.0-py3-none-any.whl", hash = "sha256:5175dc1a26098370aa56122d1cfde1aee044f09c01bfb4b698f1a0e35d6fb985", size = 328104, upload-time = "2026-12-12T18:47:17.923Z" },
+    { url = "https://files.pythonhosted.org/packages/5a/18/99b0a060b76687bcc4ca6bea030bf84d3e5843cdd3f4001f247a856b415a/serpens_desktop-0.2.0-py3-none-any.whl", hash = "sha256:526231248b90be0d37c430205e2732021e7c9d3d782a10b95713e932a71d5b70", size = 338493, upload-time = "2026-12-12T20:50:49.923Z" },
 ]
 
 [[package]]
@@ -1555,12 +1555,13 @@ wheels = [
 
 [[package]]
 name = "tagfile"
-version = "0.3.1"
+version = "0.3.2"
 source = { virtual = "." }
 dependencies = [
     { name = "agentscope" },
     { name = "av" },
     { name = "keyring" },
+    { name = "markdown-it-py" },
     { name = "mgrs" },
     { name = "openlocationcode" },
     { name = "pillow" },
@@ -1581,12 +1582,13 @@ requires-dist = [
     { name = "agentscope", specifier = ">=2.0.10,<2.1" },
     { name = "av", specifier = ">=19,<20" },
     { name = "keyring", specifier = ">=25" },
+    { name = "markdown-it-py", specifier = ">=4.3,<5" },
     { name = "mgrs", specifier = ">=1.5" },
     { name = "openlocationcode", specifier = ">=1.0" },
     { name = "pillow", specifier = ">=11" },
     { name = "pydantic", specifier = ">=2" },
     { name = "pypdfium2", specifier = ">=4" },
-    { name = "serpens-desktop", specifier = "==0.1.0" },
+    { name = "serpens-desktop", specifier = "==0.2.0" },
     { name = "serpens-updater", directory = "../vendor/serpens-updater" },
     { name = "watchdog", specifier = ">=6" },
 ]

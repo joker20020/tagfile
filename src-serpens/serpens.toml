@@ -1,8 +1,8 @@
 [app]
 id = "tagfile"
-version = "0.3.1"
+version = "0.3.2"
 title = "Tagfile"
-entry = "tagfile.app:create_app"
+entry = "tagfile.app:create_desktop_app"
 verify = "tagfile.verify:verify"
 windows = ["main"]
 

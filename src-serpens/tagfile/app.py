@@ -4,18 +4,25 @@ from weakref import WeakKeyDictionary
 
 from serpens import App
 
+from .desktop_settings import register_tray_settings
 from .integrations import register_integrations
 from .jobs import Jobs
 from .local_commands import register_local
+from .preview import describe_preview, read_preview_chunk
 from .workspace.registry import WorkspaceRegistry, default_device_dir
 from .workspace.watch import WorkspaceWatch
 
 
-def create_app(*, pick_folder=None, device_dir=None) -> App:
+def create_desktop_app() -> App:
+    return create_app(apply_native_settings=True)
+
+
+def create_app(*, pick_folder=None, device_dir=None, apply_native_settings=False) -> App:
     app = App()
     dialog_lock = Lock()
     view_lock = RLock()
     device_dir = device_dir or default_device_dir()
+    register_tray_settings(app, device_dir, apply_at_startup=apply_native_settings)
     registry = WorkspaceRegistry(device_dir)
     jobs = Jobs(device_dir)
     watcher = WorkspaceWatch()
@@ -272,6 +279,18 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
     def preview(*, scope, workspaceId, entryId, context):
         with view_lock:
             return {"text": require_workspace(context, workspaceId).preview(entryId)}
+
+    @command("files.preview", "workspace:read", workspaceId=str, entryId=str, path=str)
+    def file_preview(*, scope, workspaceId, entryId, path, context):
+        with view_lock:
+            store = require_workspace(context, workspaceId)
+            return describe_preview(store.preview_path(entryId, path))
+
+    @command("files.previewChunk", "workspace:read", workspaceId=str, entryId=str, path=str, version=str, offset=int)
+    def file_preview_chunk(*, scope, workspaceId, entryId, path, version, offset, context):
+        with view_lock:
+            store = require_workspace(context, workspaceId)
+            return read_preview_chunk(store.preview_path(entryId, path), version, offset)
 
     @command("entries.open", "workspace:open", workspaceId=str, entryId=str)
     def open_entry(*, scope, workspaceId, entryId, context):

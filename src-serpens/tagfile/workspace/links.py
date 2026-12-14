@@ -159,7 +159,10 @@ class Links:
 
     def preview(self, entry_id, relative):
         with self.store._lock:
-            return preview_text(self._child(self.target(entry_id), relative))
+            return preview_text(self.preview_path(entry_id, relative))
+
+    def preview_path(self, entry_id, relative):
+        return self._child(self.target(entry_id), relative)
 
     def open_child(self, entry_id, relative):
         with self.store._lock:

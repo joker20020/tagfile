@@ -82,6 +82,12 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
 
         host.wait(original_status_response, "original status for a regular file")
         assert original_status_response() == "result"
+        click('[data-pane="left"] .entry-button', "archive.taglink", "dblclick")
+        host.wait(lambda: window.evaluate('document.querySelector(\'[data-pane="left"] .pane-breadcrumb\')?.textContent.includes("archive")'),
+                  "double-click navigates while the detail panel is open")
+        assert window.evaluate('Boolean(document.querySelector(".entry-panel"))')
+        click('[data-pane="left"] .pane-breadcrumb .el-button', "space")
+        click('[data-pane="left"] .entry-button', "photos.txt")
         close_inspector()
         click(".catalog-toggle", "标签库")
         click('[aria-label="标签库"] [role="tab"]', "目录标签")

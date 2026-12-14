@@ -118,7 +118,7 @@ function Read-Checkout([string]$Directory) {
 function Build-Candidate {
     $report.source = [ordered]@{
         tagfile = Read-Checkout $repo
-        serpens = 'serpens-desktop==0.1.0'
+        serpens = 'serpens-desktop==0.2.0'
         python_lock_sha256 = Get-Sha256 (Join-Path $source 'uv.lock')
         frontend_lock_sha256 = Get-Sha256 (Join-Path $repo 'package-lock.json')
     }

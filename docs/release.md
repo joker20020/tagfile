@@ -1,6 +1,6 @@
 # Tagfile 稳定版发行
 
-Tagfile 主框架和根目录的命令行工具分别锁定 PyPI 的 `serpens-desktop==0.1.0` 和 npm 的 `@serpens-app/cli@0.1.0`。Windows x64 WebView2 Loader 已由框架 wheel 提供。更新插件位于 `vendor/serpens-updater/`，来自上游 Serpens 提交 `cf243f2ff1f72301f516908034c23281da3fbe2a` 的 `plugins/updater`。uv 将仓库内的插件构建为普通 wheel，与框架一起安装。当前上游插件目录未附独立许可证文件。[插件源码](https://github.com/joker20020/serpens/tree/cf243f2ff1f72301f516908034c23281da3fbe2a/plugins/updater)
+Tagfile 主框架和根目录的命令行工具分别锁定 PyPI 的 `serpens-desktop==0.2.0` 和 npm 的 `@serpens-app/cli@0.2.0`。Windows x64 WebView2 Loader 已由框架 wheel 提供。更新插件位于 `vendor/serpens-updater/`，来自上游 Serpens 提交 `cf243f2ff1f72301f516908034c23281da3fbe2a` 的 `plugins/updater`。uv 将仓库内的插件构建为普通 wheel，与框架一起安装。当前上游插件目录未附独立许可证文件。[插件源码](https://github.com/joker20020/serpens/tree/cf243f2ff1f72301f516908034c23281da3fbe2a/plugins/updater)
 
 ## 配置发行密钥
 

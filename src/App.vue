@@ -10,6 +10,7 @@ import JobsView from './views/JobsView.vue'
 import AiPanel from './components/AiPanel.vue'
 import SyncView from './views/SyncView.vue'
 import ExternalLinkPanel from './components/ExternalLinkPanel.vue'
+import FilePreview from './components/FilePreview.vue'
 import SettingsView from './views/SettingsView.vue'
 import WorkspacesView from './views/WorkspacesView.vue'
 import { type ThemePreference } from './types/preferences'
@@ -89,7 +90,6 @@ const detail = computed(() => panes[detailSide.value].selected)
 const analysisOpen = ref(false)
 const analysisTarget = shallowRef<AnalysisTarget | null>(null)
 const analysisRevision = ref(0)
-const preview = ref('')
 const tag = ref('')
 const fields = ref<Field[]>([])
 const fieldName = ref('')
@@ -301,7 +301,6 @@ async function refreshWorkspaceStatus(explicit = false) {
 async function mountPane(side: Side, space: Space | null, directory?: string) {
   finishDrag()
   Object.assign(panes[side], { ...newPane(space, directory), revision: panes[side].revision + 1 })
-  if (side === detailSide.value) detailsOpen.value = false
   if (!space?.available) return
   try { await load(side) }
   catch (failure) {
@@ -329,7 +328,6 @@ async function initializePanes() {
 }
 
 watch([workspaceId, () => active.value?.available], async ([id, available]) => {
-  if (paneSpaceId(detailSide.value) !== id) detailsOpen.value = false
   fields.value = []
   lastEdit.value = null
   if (!id || !available) return
@@ -409,7 +407,6 @@ async function navigate(side: Side, path: string) {
     pane.marked = []
     pane.query = ''
     pane.page = 1
-    if (side === detailSide.value) detailsOpen.value = false
     await load(side)
   })
 }
@@ -450,7 +447,7 @@ async function selectEntry(side: Side, entry: Entry) {
     if (!inWorkspace(entry, side)) return
   }
   panes[side].selected = entry
-  if (detailsOpen.value && entry.externalPath === undefined) void inspect(side)
+  if (detailsOpen.value) inspect(side)
 }
 
 async function openEntry(side: Side, entry: Entry) {
@@ -485,7 +482,6 @@ async function navigateLinked(side: Side, entry: Entry, path: string) {
     })
     try {
       await load(side)
-      if (side === detailSide.value) detailsOpen.value = false
     } catch (error) {
       Object.assign(pane, { ...previous, revision: pane.revision })
       throw error
@@ -501,20 +497,12 @@ function goUp(side: Side) {
   return navigate(side, pane.link ? pane.directory : parts(pane.directory).at(-2)?.path ?? '')
 }
 
-async function inspect(side: Side) {
+function inspect(side: Side) {
   const entry = panes[side].selected
-  if (!entry || entry.externalPath !== undefined || !inWorkspace(entry, side)) return
+  if (!entry || !inWorkspace(entry, side)) return
   detailSide.value = side
   focused.value = side
-  preview.value = ''
   detailsOpen.value = true
-  if (!entry.directory && entry.targetKind !== 'directory' && entry.contentState !== 'notDownloaded') {
-    try {
-      const space = paneSpaceId(side)
-      const result = await operate<{ text: string | null }>('entries.preview', { workspaceId: space, entryId: entry.id })
-      if (paneSpaceId(side) === space && detail.value?.id === entry.id && detailsOpen.value) preview.value = result.text ?? ''
-    } catch { /* Details remain available without a text preview. */ }
-  }
 }
 
 function markEntry(side: Side, entry: Entry, marked: boolean) {
@@ -1033,7 +1021,7 @@ onUnmounted(() => {
                             :disabled="!!panes[side].link || !panes[side].space?.available"
                             @keydown.enter.prevent="goToPage(side)" @clear="goToPage(side)" />
                   <el-button :icon="Refresh" aria-label="刷新" title="刷新" :disabled="busy" @click="goToPage(side, panes[side].page)" />
-                  <el-button :icon="View" aria-label="条目详情" title="条目详情" :disabled="busy || !!panes[side].link || !panes[side].selected"
+                  <el-button :icon="View" aria-label="条目详情" title="条目详情" :disabled="busy || !panes[side].selected"
                              @click="inspect(side)" />
                   <el-button :icon="MagicStick" aria-label="AI 分析" title="AI 分析"
                              :disabled="busy || !!panes[side].link || !panes[side].space?.available || chosen(side).some(item => !canAnalyze(item, side))"
@@ -1127,20 +1115,22 @@ onUnmounted(() => {
         <el-empty v-else :description="active ? '工作空间暂不可用' : '打开本地文件夹开始管理'" />
       </section>
         </el-splitter-panel>
-        <el-splitter-panel v-if="detailsOpen && detail" min="20%" :size="detailSize" @update:size="detailSize = $event">
+        <el-splitter-panel v-if="detailsOpen" min="20%" :size="detailSize" @update:size="detailSize = $event">
           <!-- Detail contents are part of the file view's vertical splitter. -->
           <section class="entry-panel" aria-label="条目详情" @pointerdown="focused = detailSide" @focusin="focused = detailSide">
             <div class="entry-panel-heading">
               <el-text tag="strong">条目详情</el-text>
               <el-button text :icon="Close" aria-label="关闭底部面板" title="关闭底部面板" @click="detailsOpen = false" />
             </div>
-            <el-scrollbar class="entry-panel-scroll">
+            <el-empty v-if="!detail" :image-size="52" description="选择文件查看详情" />
+            <el-scrollbar v-else class="entry-panel-scroll">
               <div class="details">
         <el-space wrap class="detail-header">
           <el-icon :size="20"><component :is="entryIcon(detail)" /></el-icon>
           <el-text size="large">{{ detail.name }}</el-text>
           <el-tag type="info">{{ entryKind(detail) }}</el-tag>
-          <el-button v-if="detail.contentState !== 'notDownloaded'" type="primary" :disabled="busy" @click="detailsOpen = false; openEntry(detailSide, detail)">打开</el-button>
+          <el-button v-if="detail.contentState !== 'notDownloaded'" type="primary" :disabled="busy || !!panes[detailSide].link?.offline" @click="openEntry(detailSide, detail)">打开</el-button>
+          <template v-if="detail.externalPath === undefined">
           <el-button :disabled="busy" @click="planFileAction('rename')">重命名</el-button>
           <el-button :disabled="busy" @click="planFileAction('copy')">复制</el-button>
           <el-button type="danger" plain :disabled="busy || !copyable(detail)" @click="recycleEntries(detailSide, [detail])">移到回收区</el-button>
@@ -1148,8 +1138,15 @@ onUnmounted(() => {
             <el-button :disabled="busy" @click="addLink('file', true)">绑定文件</el-button>
             <el-button :disabled="busy" @click="addLink('directory', true)">绑定文件夹</el-button>
           </template>
+          </template>
         </el-space>
         <el-alert v-if="detail.contentState === 'notDownloaded'" title="仅有元数据，可在设备面板下载正文。" type="info" show-icon :closable="false" />
+        <FilePreview v-if="view === 'files' && !detail.directory && detail.targetKind !== 'directory' && detail.contentState !== 'notDownloaded'"
+                     :key="paneSpaceId(detailSide) + '/' + detail.id + '/' + detail.revision"
+                     :workspace-id="paneSpaceId(detailSide)"
+                     :entry-id="detail.externalPath === undefined ? detail.id : (panes[detailSide].link?.entry.id ?? detail.id)"
+                     :external-path="detail.externalPath" :offline="panes[detailSide].link?.offline" :name="detail.name" compact />
+        <template v-if="detail.externalPath === undefined">
             <el-card shadow="never" header="标签">
               <el-space v-if="detail.tags.length" wrap class="detail-tags">
                 <el-tag v-for="value in detail.tags" :key="value" closable draggable="true"
@@ -1182,12 +1179,12 @@ onUnmounted(() => {
                 </el-space>
               </el-form>
             </el-card>
-        <ExternalLinkPanel v-if="active && detail.contentState !== 'notDownloaded'"
-                           :key="active.id + detail.id + detail.kind + detail.revision" :workspace-id="active.id"
+        <ExternalLinkPanel v-if="paneSpaceId(detailSide) && detail.contentState !== 'notDownloaded'"
+                           :key="paneSpaceId(detailSide) + detail.id + detail.kind + detail.revision" :workspace-id="paneSpaceId(detailSide)"
                            :entry-id="detail.id" :entry-path="detail.path" :kind="detail.kind"
                            :target-kind="detail.targetKind" :directory="panes[detailSide].directory"
                            :open-request="0" @changed="run(reloadAll)" />
-        <el-card v-if="preview" shadow="never" header="文本预览"><pre class="text-preview">{{ preview }}</pre></el-card>
+        </template>
               </div>
             </el-scrollbar>
           </section>

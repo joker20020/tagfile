@@ -18,3 +18,7 @@ allow = ["active"]
 [[capabilities.grants]]
 permission = "workspace:open"
 allow = ["active"]
+
+[[capabilities.grants]]
+permission = "settings:tray"
+allow = ["device"]
