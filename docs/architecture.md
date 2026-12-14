@@ -163,7 +163,11 @@ Tagfile 0.3.0 使用同步协议 1.1，握手验证两端支持墓碑清理与�
 
 ## 8. Serpens 接入与验证
 
-Tagfile 使用 npm 发布的 `@serpens-app/cli` 和 PyPI 发布的 `serpens-desktop`。下表是 Tagfile 的验收条件。先验证 Windows 安装包和真实 WebView2，再用独立的 Ubuntu 试验检验 Serpens 的跨平台能力。[Serpens 应用开发](https://github.com/joker20020/serpens/blob/main/docs/development.md) · [IPC 和权限](https://github.com/joker20020/serpens/blob/main/docs/ipc-security.md) · [发行与平台验收](https://github.com/joker20020/serpens/blob/main/docs/release.md)
+Tagfile 使用 npm 发布的 `@serpens-app/cli`、`@serpens-app/api` 和 PyPI 发布的 `serpens-desktop`，版本统一为 0.4.0。更新插件源码随应用仓库保存。下表是 Tagfile 的验收条件。先验证 Windows 安装包和真实 WebView2，再用独立的 Ubuntu 试验检验 Serpens 的跨平台能力。[Serpens 应用开发](https://github.com/joker20020/serpens/blob/main/docs/development.md) · [窗口与托盘](https://github.com/joker20020/serpens/blob/main/docs/windows-and-tray.md) · [发行与平台验收](https://github.com/joker20020/serpens/blob/main/docs/release.md)
+
+主窗口和托盘菜单分别加载 Vue，按 Serpens 提供的窗口标签挂载各自的组件。主窗口负责工作空间、媒体预览和设备设置。托盘窗口只能读取自身标签、处理自身关闭事件和执行托盘动作。两者共享设备主题，监听本地存储和系统配色变更。
+
+Serpens 0.4 的独立菜单窗口要求开启 `minimize_to_tray`。主窗口仅在用户开启托盘设置时订阅关闭请求，取消本次关闭后调用框架的托盘最小化。标题栏的最小化按钮单独调用 `desktop.minimize`，通过 `run_on_ui` 在窗口所在线程执行普通最小化。用户关闭托盘设置时解除关闭监听，托盘菜单的「退出」直接结束应用。
 
 | 边界 | 应用接法 | 验收证据 |
 | --- | --- | --- |

@@ -2,9 +2,19 @@
 id = "tagfile"
 version = "0.3.2"
 title = "Tagfile"
-entry = "tagfile.app:create_desktop_app"
+entry = "tagfile.app:create_app"
 verify = "tagfile.verify:verify"
-windows = ["main"]
+windows = ["main", "tray"]
+decorations = false
+minimize_to_tray = true
+
+[app.tray]
+menu_window = "tray"
+menu_width = 224
+menu_height = 124
+menu_label = "Tagfile 菜单"
+open_label = "打开 Tagfile"
+exit_label = "退出 Tagfile"
 
 [app.icon]
 windows = "icons/tagfile.ico"

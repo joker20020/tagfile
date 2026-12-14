@@ -13,7 +13,8 @@ import ExternalLinkPanel from './components/ExternalLinkPanel.vue'
 import FilePreview from './components/FilePreview.vue'
 import SettingsView from './views/SettingsView.vue'
 import WorkspacesView from './views/WorkspacesView.vue'
-import { type ThemePreference } from './types/preferences'
+import { useTheme } from './services/theme'
+import TitleBar from './components/TitleBar.vue'
 
 interface Space { id: string; name: string; path: string; directory: string; available: boolean }
 interface Entry {
@@ -62,9 +63,7 @@ const view = ref<ViewName>('files')
 const visited = ref(new Set<ViewName>())
 const layout = ref('列表')
 const across = ref(false)
-const dark = ref(false)
-const themePreference = ref<ThemePreference>('system')
-const systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
+const { themePreference, dark, setTheme } = useTheme()
 const busy = ref(false)
 const narrowLayout = window.matchMedia('(max-width: 700px)')
 const narrow = ref(narrowLayout.matches)
@@ -142,17 +141,6 @@ function updateSidebar(event: MediaQueryListEvent) { narrow.value = event.matche
 function toggleSidebar() {
   sidebarPreference.value = !sidebarCollapsed.value
   try { localStorage.setItem('tagfile-sidebar-collapsed', String(sidebarPreference.value)) } catch { /* Session preference. */ }
-}
-
-function applyTheme() {
-  dark.value = themePreference.value === 'dark' || (themePreference.value === 'system' && systemTheme.matches)
-  document.documentElement.classList.toggle('dark', dark.value)
-}
-
-function setTheme(preference: ThemePreference) {
-  themePreference.value = preference
-  applyTheme()
-  try { localStorage.setItem('tagfile-theme', preference) } catch { /* Session preference. */ }
 }
 
 function onShortcut(event: KeyboardEvent) {
@@ -866,14 +854,10 @@ function entryKind(entry: Entry) { return entry.directory ? '文件夹' : entry.
 
 onMounted(async () => {
   try {
-    const savedTheme = localStorage.getItem('tagfile-theme')
-    if (savedTheme === 'light' || savedTheme === 'dark') themePreference.value = savedTheme
     dual.value = localStorage.getItem('tagfile-dual') !== 'false'
     const sidebar = localStorage.getItem('tagfile-sidebar-collapsed')
     if (sidebar !== null) sidebarPreference.value = sidebar === 'true'
   } catch { /* Use the default desktop settings. */ }
-  applyTheme()
-  systemTheme.addEventListener('change', applyTheme)
   window.addEventListener('keydown', onShortcut)
   narrowLayout.addEventListener('change', updateSidebar)
   await run(initializePanes)
@@ -888,7 +872,6 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   window.clearInterval(availabilityTimer)
-  systemTheme.removeEventListener('change', applyTheme)
   window.removeEventListener('keydown', onShortcut)
   narrowLayout.removeEventListener('change', updateSidebar)
   void removeSubscription?.()
@@ -896,10 +879,11 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <TitleBar :workspace="active?.name" />
   <el-container class="app-shell">
     <el-aside :width="sidebarCollapsed ? '48px' : '150px'" class="app-sidebar">
       <div class="sidebar-heading">
-        <el-text v-if="!sidebarCollapsed" size="large" class="wordmark">Tagfile</el-text>
+        <el-text v-if="!sidebarCollapsed" class="wordmark">导航</el-text>
         <el-button class="sidebar-toggle" text :icon="sidebarCollapsed ? Expand : Fold"
                    :aria-label="sidebarCollapsed ? '展开导航' : '收起导航'" :aria-expanded="!sidebarCollapsed"
                    aria-controls="main-navigation" @click="toggleSidebar" />

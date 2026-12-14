@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 import pytest
+from serpens.config import ProjectConfig
 
 from tagfile.app import create_app
 from tagfile.workspace.registry import WorkspaceRegistry
@@ -25,6 +26,7 @@ def test_video_analysis_ui_approves_only_the_current_preview_range(mode, tmp_pat
     device = tmp_path / "device"
     WorkspaceRegistry(device).open(root)
     app = create_app(device_dir=device)
+    app._bind_desktop(ProjectConfig.load(project, mode=mode))
     commands = dict(app.commands)
     previews, submissions = [], []
     frame_pngs = (

@@ -22,3 +22,40 @@ allow = ["active"]
 [[capabilities.grants]]
 permission = "settings:tray"
 allow = ["device"]
+
+[[capabilities.grants]]
+permission = "desktop:taskbar"
+allow = ["main"]
+
+[[capabilities.grants]]
+permission = "serpens:window-control"
+allow = ["label", "start-dragging", "is-maximized", "toggle-maximize", "minimize", "unminimize", "close"]
+
+[[capabilities.grants]]
+permission = "serpens:window-manage"
+allow = ["prevent-close", "is-minimized", "start-resize-dragging", "set-resizable"]
+
+[[capabilities.grants]]
+permission = "serpens:system-listen"
+allow = ["tauri://close-requested"]
+
+[[capabilities]]
+windows = ["tray"]
+platforms = ["windows", "linux"]
+origin = "app"
+
+[[capabilities.grants]]
+permission = "serpens:window-control"
+allow = ["label"]
+
+[[capabilities.grants]]
+permission = "serpens:tray-action"
+allow = ["open", "dismiss", "exit"]
+
+[[capabilities.grants]]
+permission = "serpens:system-listen"
+allow = ["tauri://close-requested"]
+
+[[capabilities.grants]]
+permission = "serpens:window-manage"
+allow = ["prevent-close"]

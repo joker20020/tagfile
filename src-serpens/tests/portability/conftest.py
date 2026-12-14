@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import pytest
+from serpens.config import ProjectConfig
 
 
 def pytest_addoption(parser):
@@ -53,6 +54,7 @@ def native(request):
 
     @contextmanager
     def open_host(app, profile, *, visible=False):
+        app._bind_desktop(ProjectConfig.load(project, mode=mode))
         host = LinuxApp(project, profile, mode, commands=app.commands, topics=app.topics, visible=visible)
         try:
             with host:

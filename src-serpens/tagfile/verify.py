@@ -11,6 +11,12 @@ def verify(host):
     from .catalog.tags import smart_tag
 
     main = host.windows["main"]
+    tray = host.windows["tray"]
+    host.wait(lambda: main.evaluate("Boolean(document.querySelector('.title-bar') && document.querySelector('#choose-folder'))"),
+              "main window controls mounted")
+    host.wait(lambda: tray.evaluate("document.querySelectorAll('.tray-menu button').length === 2"),
+              "tray menu mounted")
+    assert not tray.evaluate("Boolean(document.querySelector('#choose-folder'))")
     assert main.evaluate('document.querySelector("#choose-folder").textContent.trim()') == "打开文件夹"
     assert main.session.ready
     assert smart_tag("geo", value="31.2,121.5,PlusCode")

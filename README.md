@@ -2,7 +2,7 @@
 
 Tagfile 是一款面向 Windows 11 x64 的桌面文件管理器。打开任意文件夹作为工作空间，用标签和自定义字段整理文件，再按需同步到自己的其他设备。应用可以连接你选择的文本或多模态模型，生成标签和字段建议。
 
-**当前版本为 0.3.2。** 条目详情支持 Markdown、图片和视频预览，设置页可控制最小化到托盘。Windows 双机、真实模型端点和 Ubuntu 桌面验收见[分阶段验收记录](docs/superpowers/plans/2026-12-12-tagfile-implementation.md)。
+**已发布版本为 [0.3.2](https://github.com/joker20020/tagfile/releases/tag/v0.3.2)。** 当前源码已升级到 Serpens 0.4.0，新增音频预览、自绘标题栏和托盘菜单。Windows 双机、真实模型端点和 Ubuntu 桌面验收见[分阶段验收记录](docs/superpowers/plans/2026-12-12-tagfile-implementation.md)。
 
 ## 主要功能
 
@@ -13,7 +13,8 @@ Tagfile 是一款面向 Windows 11 x64 的桌面文件管理器。打开任意�
 - **设备同步**。Tagfile 自研的同步支持按空间授权、按目录选择性下载、分块增量、断点续传和离线冲突处理。局域网可以直连，外网可以经自托管 Docker 中继连接。删除记录满足保留期和成员确认后自动清理，撤权设备重新获邀时从检查点恢复。
 - **AI 文件理解**。在文件页发起分析，通过 AgentScope 2.0 Agent 调用只读工具读取已预览的文本、图像及字段定义。配置多模态模型后，可为单个视频选择时间片段，预览并发送少量抽取的帧。兼容端点需支持工具调用。生成的建议默认逐项审阅，可对授权目录开启自动写入。
 - **设置与版本更新**。切换浅色、深色或跟随系统。配置发行签名的安装包可以在「设置」检查、下载并安装来自 GitHub Releases 的稳定版更新。
-- **文件预览与托盘**。条目详情以 Markdown 渲染文本，可浏览常见位图和播放 WebView 支持的 MP4、WebM。设置中的「最小化到系统托盘」在重启应用后生效。
+- **文件预览**。条目详情以 Markdown 渲染文本，支持图片、音频和视频。可播放 MP3、WAV、FLAC、M4A、AAC、Ogg、Opus、WebM 音频，以及 MP4、WebM 等视频，具体取决于 WebView 的解码能力。图片上限 24 MiB，音频与视频上限各为 64 MiB。音频由用户点击播放，切换文件时停止。
+- **窗口与托盘**。拖动标题栏移动窗口，双击可最大化或还原。最小化按钮将窗口收起到任务栏。在「设置 → 窗口行为」开启「关闭窗口时收起到托盘」后立即生效。点击关闭按钮后，左键托盘图标恢复窗口，右键打开与当前主题一致的菜单，可恢复窗口或退出。按 Esc 收起菜单。
 
 ## 从源码运行
 
@@ -26,7 +27,9 @@ npm run serpens -- doctor
 npm run serpens -- dev
 ```
 
-Ubuntu 请先安装 `python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0`，运行 `uv venv src-serpens/.venv --python /usr/bin/python3 --system-site-packages`，再运行上面的命令（同步时使用 `--python /usr/bin/python3`）。主框架与 CLI 分别从 PyPI 和 npm 安装，更新插件取自仓库的 `vendor/serpens-updater/`。
+Ubuntu 请先安装 `python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0`，运行 `uv venv src-serpens/.venv --python /usr/bin/python3 --system-site-packages`，再运行上面的命令（同步时使用 `--python /usr/bin/python3`）。部分 Linux 桌面面板会接管托盘右键，此时可从面板的「Tagfile 菜单」入口打开自绘菜单。
+
+Serpens 桌面运行时从 PyPI 安装，CLI 和前端 API 从 npm 安装，三者均锁定为 0.4.0。更新插件使用 [Serpens 同版源码](https://github.com/joker20020/serpens/tree/f619c3d1401398352e0ebba5fcb7aa72e8e08d58/plugins/updater)，保存在 `vendor/serpens-updater/`，无需另行克隆框架仓库。
 
 从旧版源码目录升级时，旧脚本生成的 `src-serpens/brownfield/` 和 `src-serpens/isolation/` 可能没有 `.serpens-generated` 标记。首次使用新 CLI 前，将这两个旧输出目录移到项目外保留备份；CLI 将在下一次启动时重新生成所选模式的桌面资源。
 

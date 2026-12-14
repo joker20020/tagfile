@@ -5,6 +5,7 @@ import sys
 from uuid import uuid4
 
 import pytest
+from serpens.config import ProjectConfig
 
 from tagfile.app import create_app
 from tagfile.workspace.registry import WorkspaceRegistry
@@ -35,6 +36,7 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
     opened = []
     monkeypatch.setattr("tagfile.workspace.links.open_default", opened.append)
     app = create_app(device_dir=device)
+    app._bind_desktop(ProjectConfig.load(project, mode=mode))
     with WindowsApp(Path(loader), project, tmp_path / "webview", mode,
                     commands=app.commands, topics=app.topics, visible=False) as host:
         window = host.windows["main"]
@@ -148,6 +150,7 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path):
     WorkspaceRegistry(device).open(folder)
     app = create_app(device_dir=device)
     resize = api(user, "SetWindowPos", w.BOOL, w.HWND, w.HWND, c.c_int, c.c_int, c.c_int, c.c_int, w.UINT)
+    app._bind_desktop(ProjectConfig.load(project, mode=mode))
     with WindowsApp(Path(loader), project, tmp_path / "webview", mode,
                     commands=app.commands, topics=app.topics, visible=True) as host:
         main = host.windows["main"]

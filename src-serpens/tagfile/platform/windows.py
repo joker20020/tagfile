@@ -62,3 +62,30 @@ def choose_folder() -> Path | None:
 
 def choose_file() -> Path | None:
     return _choose(folder=False)
+
+
+def minimize_main_window() -> bool:
+    """Select only the non-tool Serpens window on the calling GUI thread."""
+    from threading import get_native_id
+    from serpens.host import win32
+
+    user = c.WinDLL("user32")
+    callback = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    user.EnumThreadWindows.argtypes = (w.DWORD, callback, w.LPARAM)
+    user.GetClassNameW.argtypes = (w.HWND, w.LPWSTR, c.c_int)
+    targets = []
+
+    @callback
+    def find(hwnd, _):
+        name = c.create_unicode_buffer(128)
+        user.GetClassNameW(hwnd, name, len(name))
+        if (name.value == win32.HOST_WINDOW_CLASS and win32.is_visible(hwnd)
+                and not win32.get_window_data(hwnd, -20) & 0x80):  # WS_EX_TOOLWINDOW
+            targets.append(hwnd)
+        return True
+
+    user.EnumThreadWindows(get_native_id(), find, 0)
+    if len(targets) != 1:
+        return False
+    win32.show_window(targets[0], 6)  # SW_MINIMIZE
+    return bool(win32.is_minimized(targets[0]))

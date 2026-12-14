@@ -5,6 +5,7 @@ import sys
 from uuid import uuid4
 
 import pytest
+from serpens.config import ProjectConfig
 
 from tagfile.app import create_app
 from tagfile.workspace.registry import WorkspaceRegistry
@@ -34,6 +35,7 @@ def test_dual_pane_copies_in_both_directions_and_opens_a_bottom_panel(mode, tmp_
     store.tag(plan["id"], "跟进", str(uuid4()), plan["revision"])
     app = create_app(device_dir=tmp_path / "device")
     project = Path(__file__).resolve().parents[2]
+    app._bind_desktop(ProjectConfig.load(project, mode=mode))
     with WindowsApp(Path(loader), project, tmp_path / "webview", mode,
                     commands=app.commands, topics=app.topics, visible=True) as host:
         window = host.windows["main"]
@@ -131,6 +133,7 @@ def test_file_context_menu_and_sidebar(mode, tmp_path):
     app = create_app(device_dir=device)
     project = Path(__file__).resolve().parents[2]
 
+    app._bind_desktop(ProjectConfig.load(project, mode=mode))
     with WindowsApp(Path(loader), project, tmp_path / "webview", mode,
                     commands=app.commands, topics=app.topics, visible=True) as host:
         window = host.windows["main"]
@@ -258,6 +261,7 @@ def test_panes_open_different_workspaces_and_transfer_entries(mode, tmp_path):
     app = create_app(device_dir=device)
     project = Path(__file__).resolve().parents[2]
 
+    app._bind_desktop(ProjectConfig.load(project, mode=mode))
     with WindowsApp(Path(loader), project, tmp_path / "webview", mode,
                     commands=app.commands, topics=app.topics, visible=True) as host:
         window = host.windows["main"]

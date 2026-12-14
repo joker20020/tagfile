@@ -3,25 +3,23 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { Download, Monitor, Moon, Refresh, Sunny } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { bridge } from '../services/bridge'
+import { trayEnabled, trayBusy, trayError, updateTrayPreference } from '../services/tray'
 import { type ThemePreference } from '../types/preferences'
 
 defineProps<{ theme: ThemePreference }>()
 const emit = defineEmits<{ theme: [preference: ThemePreference] }>()
 
 interface UpdateStatus { state: string; version: string; notes: string; error: string }
-interface TraySettings { enabled: boolean; restartRequired: boolean }
 type UpdateAction = 'check' | 'download' | 'install'
 const channel = 'stable'
 const status = ref<UpdateStatus>({ state: 'idle', version: '', notes: '', error: '' })
 const connection = ref<'loading' | 'available' | 'unconfigured' | 'error'>('loading')
 const action = ref<UpdateAction | null>(null)
 const requestError = ref('')
-const traySettings = ref<TraySettings | null>(null)
-const trayBusy = ref(false)
-const trayError = ref('')
 const stateLabels: Record<string, string> = {
   idle: '等待检查', checking: '正在检查', available: '有可用更新', downloading: '正在下载',
   ready: '可以安装', up_to_date: '已是最新版本', installing: '正在启动安装', error: '更新失败', busy: '更新服务正忙',
+  disabled: '由系统管理',
 }
 const themes = [
   { value: 'system', label: '跟随系统', icon: Monitor },
@@ -32,31 +30,6 @@ const themes = [
 let disposed = false
 let unsubscribe: (() => Promise<void>) | undefined
 let updateRevision = 0
-
-async function loadTraySettings() {
-  trayBusy.value = true
-  trayError.value = ''
-  try {
-    traySettings.value = await bridge.invoke<TraySettings>('settings.tray.get', { scope: 'device' })
-  } catch {
-    trayError.value = '读取系统托盘设置失败。'
-  } finally {
-    trayBusy.value = false
-  }
-}
-
-async function setTrayEnabled(enabled: boolean) {
-  if (trayBusy.value || !traySettings.value) return
-  trayBusy.value = true
-  trayError.value = ''
-  try {
-    traySettings.value = await bridge.invoke<TraySettings>('settings.tray.set', { scope: 'device', enabled })
-  } catch {
-    trayError.value = '保存系统托盘设置失败，请重试。'
-  } finally {
-    trayBusy.value = false
-  }
-}
 
 async function connectUpdater() {
   connection.value = 'loading'
@@ -97,7 +70,6 @@ async function runUpdate(command: UpdateAction) {
 }
 
 onMounted(async () => {
-  void loadTraySettings()
   const initialStatus = connectUpdater()
   try {
     const stop = await bridge.listen('updater.changed', { channel }, payload => {
@@ -139,17 +111,15 @@ onUnmounted(() => {
       <template #header><el-text tag="strong">窗口行为</el-text></template>
       <div class="settings-row">
         <div>
-          <el-text tag="strong">最小化到系统托盘</el-text>
-          <el-text tag="p" type="info" size="small">最小化后可从系统托盘恢复 Tagfile。更改在重启后生效。</el-text>
+          <el-text tag="strong">关闭窗口时收起到托盘</el-text>
+          <el-text tag="p" type="info" size="small">开启后，点击关闭按钮可在后台继续运行。右键托盘图标可打开或退出应用。最小化始终保留在任务栏。</el-text>
         </div>
-        <el-button v-if="!traySettings && trayError" :icon="Refresh" @click="loadTraySettings">重试</el-button>
-        <el-switch v-else aria-label="最小化到系统托盘" :model-value="traySettings?.enabled ?? false"
-                   :loading="trayBusy" :disabled="trayBusy || !traySettings"
-                   @change="setTrayEnabled($event === true)" />
+        <el-button v-if="trayError" :icon="Refresh" @click="updateTrayPreference()">重试</el-button>
+        <el-switch v-else aria-label="关闭窗口时收起到托盘" :model-value="trayEnabled ?? false"
+                   :loading="trayBusy" :disabled="trayBusy || trayEnabled === undefined"
+                   @change="updateTrayPreference($event === true)" />
       </div>
       <el-alert v-if="trayError" type="error" :closable="false" :title="trayError" />
-      <el-alert v-else-if="traySettings?.restartRequired" type="info" :closable="false"
-                title="设置已保存，重启 Tagfile 后生效。" />
     </el-card>
 
     <el-card shadow="never">
@@ -167,13 +137,14 @@ onUnmounted(() => {
       </div>
       <el-alert v-if="connection === 'unconfigured'" type="info" :closable="false"
                 title="当前版本没有配置自动更新。可在 GitHub Releases 查看发布记录。" />
+      <el-alert v-else-if="status.state === 'disabled'" type="info" :closable="false" title="请通过安装此应用的软件包管理器更新。" />
       <el-alert v-else-if="requestError || status.error" type="error" :closable="false" :title="requestError || status.error" />
       <el-alert v-else-if="status.state === 'busy'" type="info" :closable="false" title="更新服务正在运行任务，请稍候再检查。" />
       <pre v-if="status.notes" class="release-notes" aria-label="发行说明">{{ status.notes }}</pre>
       <div class="update-actions">
         <el-button :icon="Refresh" :loading="action === 'check'"
                    :disabled="!!action || (connection !== 'available' && connection !== 'error') ||
-                     ['checking', 'downloading', 'installing'].includes(status.state)"
+                     ['disabled', 'checking', 'downloading', 'installing'].includes(status.state)"
                    @click="connection === 'error' ? connectUpdater() : runUpdate('check')">
           {{ connection === 'error' ? '重新连接' : '检查更新' }}
         </el-button>

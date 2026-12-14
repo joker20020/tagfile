@@ -13,16 +13,12 @@ from .workspace.registry import WorkspaceRegistry, default_device_dir
 from .workspace.watch import WorkspaceWatch
 
 
-def create_desktop_app() -> App:
-    return create_app(apply_native_settings=True)
-
-
-def create_app(*, pick_folder=None, device_dir=None, apply_native_settings=False) -> App:
+def create_app(*, pick_folder=None, device_dir=None) -> App:
     app = App()
     dialog_lock = Lock()
     view_lock = RLock()
     device_dir = device_dir or default_device_dir()
-    register_tray_settings(app, device_dir, apply_at_startup=apply_native_settings)
+    register_tray_settings(app, device_dir)
     registry = WorkspaceRegistry(device_dir)
     jobs = Jobs(device_dir)
     watcher = WorkspaceWatch()

@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 
 import pytest
+from serpens.config import ProjectConfig
 
 from tagfile.app import create_app
 
@@ -64,6 +65,7 @@ def test_vue_folder_selection_and_reload(mode, tmp_path):
     (folder / "same.txt").write_text("Vue + Serpens", encoding="utf-8")
     choices = iter([folder, None])
     app = create_app(pick_folder=lambda: next(choices), device_dir=tmp_path / "device")
+    app._bind_desktop(ProjectConfig.load(root, mode=mode))
     with WindowsApp(Path(loader), root, tmp_path / "webview", mode,
                     commands=app.commands, topics=app.topics, visible=False) as host:
         assert host.engine_version
