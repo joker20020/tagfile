@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { Monitor, Moon, Refresh, Sunny } from '@element-plus/icons-vue'
 import UpdatePanel from '../components/UpdatePanel.vue'
+import ShortcutSettings from '../components/ShortcutSettings.vue'
+import type { Bindings } from '../services/shortcuts'
 import { trayEnabled, trayBusy, trayError, updateTrayPreference } from '../services/tray'
 import { type ThemePreference } from '../types/preferences'
 
 defineProps<{ theme: ThemePreference }>()
+const shortcuts = defineModel<Bindings>('shortcuts', { required: true })
 const emit = defineEmits<{ theme: [preference: ThemePreference] }>()
 
 const themes = [
@@ -49,6 +52,7 @@ const themes = [
     </el-card>
 
     <UpdatePanel />
+    <ShortcutSettings v-model="shortcuts" />
   </section>
 </template>
 

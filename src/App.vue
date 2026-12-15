@@ -7,6 +7,7 @@ import { workspaceCommand } from './services/workspace'
 import { listen } from '@serpens-app/api/event'
 import { invoke } from '@serpens-app/api/core'
 import { notify } from './services/notify'
+import { combination, commands, readBindings, storageKey } from './services/shortcuts'
 import CatalogPanel, { type Field } from './components/CatalogPanel.vue'
 import JobsView from './views/JobsView.vue'
 import AiPanel from './components/AiPanel.vue'
@@ -79,9 +80,11 @@ const contextEntries = computed(() => {
   const target = context.value
   return target?.entry ? chosen(target.side, target.entry).filter(item => inWorkspace(item, target.side)) : []
 })
-const canPaste = computed(() => !!clipboard.value?.entries.length &&
-  visibleSides.value.some(side => paneSpaceId(side) === clipboard.value?.workspaceId) &&
-  !!context.value && !panes[context.value.side].link && !!panes[context.value.side].space?.available)
+function canPasteTo(side: Side) {
+  return !!clipboard.value?.entries.length && visibleSides.value.some(source => paneSpaceId(source) === clipboard.value?.workspaceId)
+    && !panes[side].link && !!panes[side].space?.available
+}
+const canPaste = computed(() => !!context.value && canPasteTo(context.value.side))
 const drag = shallowRef<CopyDrag | null>(null)
 const dropSide = ref<Side | null>(null)
 const detailsOpen = ref(false)
@@ -145,11 +148,58 @@ function toggleSidebar() {
   try { localStorage.setItem('tagfile-sidebar-collapsed', String(sidebarPreference.value)) } catch { /* Session preference. */ }
 }
 
+const shortcuts = ref(readBindings({ getItem: key => localStorage.getItem(key) }))
+watch(shortcuts, values => {
+  try { localStorage.setItem(storageKey, JSON.stringify(values)) }
+  catch { notify('warning', '无法保存快捷键，更改仅在本次运行中有效。') }
+})
+
 function onShortcut(event: KeyboardEvent) {
-  if (!event.ctrlKey || event.key.toLowerCase() !== 'f' || !active.value?.available) return
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  const target = event.target
+  if (target instanceof HTMLElement && (target.isContentEditable ||
+    target.closest('input,textarea,select,[role="textbox"],[role="combobox"],.el-popper,.el-overlay,video,audio'))) return
+  const value = combination(event)
+  const command = value && commands.find(id => shortcuts.value[id] === value)
+  if (!command) return
+  if (Array.from(document.querySelectorAll<HTMLElement>('.el-overlay,.el-popper[aria-hidden="false"]'))
+    .some(item => item.offsetHeight && !item.classList.contains('el-tooltip__popper') &&
+      (item.classList.contains('el-overlay') || item.querySelector('[role="menu"],[role="listbox"]')))) return
+  const global = ['settings', 'devices', 'folder', 'search'].includes(command)
+  if (!global && view.value !== 'files') return
+  if (['copy', 'cut', 'selectAll'].includes(command) && window.getSelection()?.toString()) return
   event.preventDefault()
-  changeView('files')
-  void nextTick(() => document.getElementById('file-search-' + focused.value)?.focus())
+  if (busy.value || event.repeat) return
+  const side = focused.value
+  const pane = panes[side]
+  if (command === 'settings' || command === 'devices') return changeView(command)
+  if (command === 'folder') return void chooseFolder()
+  if (command === 'dual' && hasWorkspace.value) return toggleDual()
+  if (command === 'switchPane' && dual.value) {
+    const next = otherSide(side)
+    focusPane(next)
+    document.querySelector<HTMLElement>('[data-pane="' + next + '"]')?.focus()
+    return
+  }
+  if (!pane.space?.available) return
+  if (command === 'search') {
+    if (view.value !== 'files') changeView('files')
+    void nextTick(() => document.getElementById('file-search-' + side)?.focus())
+    return
+  }
+  if (command === 'refresh') return void goToPage(side, pane.page)
+  if (command === 'parent' && (pane.directory || pane.link)) return void goUp(side)
+  if (pane.link) return
+  if (command === 'catalog') { catalogOpen.value = true; return }
+  if (command === 'create') return planFileAction('create')
+  if (command === 'selectAll') {
+    pane.marked = pane.entries.filter(item => inWorkspace(item, side)).map(item => item.id)
+    return
+  }
+  if (command === 'paste') return void executeFileCommand(command, side, undefined, [])
+  const items = chosen(side).filter(item => pane.entries.some(row => row.id === item.id) && inWorkspace(item, side))
+  if (!items.length || (command !== 'details' && !items.every(item => copyable(item, side)))) return
+  void executeFileCommand(command, side, items[0], items)
 }
 
 async function run(work: () => Promise<void>) {
@@ -710,8 +760,10 @@ async function recycleEntries(side: Side, entries: Entry[]) {
 async function contextCommand(command: string) {
   const target = context.value
   if (!target || busy.value) return
-  const { side, entry } = target
-  const entries = contextEntries.value
+  return executeFileCommand(command, target.side, target.entry, contextEntries.value)
+}
+
+async function executeFileCommand(command: string, side: Side, entry: Entry | undefined, entries: Entry[]) {
   if (command === 'details' && entry) {
     await selectEntry(side, entry)
     await inspect(side)
@@ -725,7 +777,7 @@ async function contextCommand(command: string) {
   } else if ((command === 'cut' || command === 'copy') && entries.length && entries.every(item => copyable(item, side))) {
     clipboard.value = { action: command === 'cut' ? 'move' : 'copy', workspaceId: paneSpaceId(side), entries }
     notify('info', `已${command === 'cut' ? '剪切' : '复制'} ${entries.length} 项。请在目标目录打开右键菜单并选择「粘贴」。`)
-  } else if (command === 'paste' && clipboard.value && canPaste.value && (!entry || inWorkspace(entry, side))) {
+  } else if (command === 'paste' && clipboard.value && canPasteTo(side) && (!entry || inWorkspace(entry, side))) {
     const current = clipboard.value
     const directory = entry?.directory ? entry.path : panes[side].directory
     const transferred = await transferTo(current.entries, current.workspaceId, side, directory, current.action)
@@ -909,7 +961,7 @@ onUnmounted(() => {
                    popper-class="workspace-options" @change="switchSpace(String($event))">
           <el-option v-for="space in spaces" :key="space.id" :label="space.available ? space.name : space.name + '（离线）'" :value="space.id" />
         </el-select>
-        <el-button id="choose-folder" :icon="FolderAdd" :disabled="busy" @click="chooseFolder">
+        <el-button id="choose-folder" :title="shortcuts.folder" :icon="FolderAdd" :disabled="busy" @click="chooseFolder">
           {{ dual && hasWorkspace ? '在' + labels[focused] + '打开文件夹' : '打开文件夹' }}
         </el-button>
       </el-space>
@@ -924,7 +976,7 @@ onUnmounted(() => {
             <el-text v-if="active" id="active-folder" truncated :title="active.path">{{ active.path }}</el-text>
             <el-space wrap>
               <el-button type="primary" :icon="FolderAdd" :disabled="busy || !active?.available || !!currentPane.link"
-                         @click="planFileAction('create')">新建文件夹</el-button>
+                         :title="shortcuts.create" @click="planFileAction('create')">新建文件夹</el-button>
               <el-dropdown trigger="click" :disabled="busy || !active?.available || !!currentPane.link" @command="addLink(String($event))">
                 <el-button :icon="Link" :disabled="busy || !active?.available || !!currentPane.link">添加链接<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
                 <template #dropdown>
@@ -944,8 +996,8 @@ onUnmounted(() => {
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
-              <el-button class="catalog-toggle" :icon="CollectionTag" :disabled="!active?.available || !!currentPane.link" @click="catalogOpen = true">标签库</el-button>
-              <el-button class="dual-toggle" :type="dual ? 'primary' : 'default'" plain :aria-pressed="dual" @click="toggleDual">双栏</el-button>
+              <el-button class="catalog-toggle" :title="shortcuts.catalog" :icon="CollectionTag" :disabled="!active?.available || !!currentPane.link" @click="catalogOpen = true">标签库</el-button>
+              <el-button class="dual-toggle" :title="shortcuts.dual" :type="dual ? 'primary' : 'default'" plain :aria-pressed="dual" @click="toggleDual">双栏</el-button>
               <el-checkbox v-model="across">跨空间搜索</el-checkbox>
               <el-segmented v-model="layout" :options="['列表', '网格']" aria-label="显示方式">
                 <template #default="{ item }">
@@ -959,7 +1011,7 @@ onUnmounted(() => {
 
           <el-splitter :key="dual ? 'dual' : 'single'" class="file-panes">
             <el-splitter-panel v-for="side in visibleSides" :key="side" :min="dual ? '24%' : undefined">
-              <section :data-pane="side" :class="['file-pane', { 'pane-focused': focused === side, 'drop-target': dropSide === side }]"
+              <section :data-pane="side" tabindex="-1" :class="['file-pane', { 'pane-focused': focused === side, 'drop-target': dropSide === side }]"
                        :aria-label="labels[side]" @dragover="allowDrop($event, side)" @dragleave="leavePane($event, side)"
                        @drop="handleDrop($event, side)" @pointerdown="focusPane(side)" @focusin="focusPane(side)">
                 <div v-if="dual" class="pane-workspace">
@@ -1007,7 +1059,7 @@ onUnmounted(() => {
                             aria-label="搜索文件" placeholder="搜索文件、标签或字段"
                             :disabled="!!panes[side].link || !panes[side].space?.available"
                             @keydown.enter.prevent="goToPage(side)" @clear="goToPage(side)" />
-                  <el-button :icon="Refresh" aria-label="刷新" title="刷新" :disabled="busy" @click="goToPage(side, panes[side].page)" />
+                  <el-button :icon="Refresh" aria-label="刷新" :title="'刷新 ' + shortcuts.refresh" :disabled="busy" @click="goToPage(side, panes[side].page)" />
                   <el-button :icon="View" aria-label="条目详情" title="条目详情" :disabled="busy || !panes[side].selected"
                              @click="inspect(side)" />
                   <el-button :icon="MagicStick" aria-label="AI 分析" title="AI 分析"
@@ -1035,7 +1087,7 @@ onUnmounted(() => {
                         <el-button link class="entry-button" :icon="entryIcon(row as Entry)" :title="row.path" :disabled="busy"
                                    :data-entry-path="row.path" :draggable="dual && copyable(row as Entry, side)"
                                    @click.stop="selectEntry(side, row as Entry)" @dblclick.stop="openEntry(side, row as Entry)"
-                                   @keydown.enter.prevent.stop="openEntry(side, row as Entry)"
+                                   @keydown.enter.exact.prevent.stop="openEntry(side, row as Entry)"
                                    @keydown="showFileMenu($event, side, row as Entry)"
                                    @dragstart="startDrag($event, side, row as Entry)" @dragend="finishDrag"
                                    @dragover="allowDrop($event, side, row as Entry)" @drop="handleDrop($event, side, row as Entry)">
@@ -1073,7 +1125,7 @@ onUnmounted(() => {
                             <el-button link class="entry-button" :icon="entryIcon(row)" :title="row.path" :disabled="busy"
                                        :data-entry-path="row.path" :draggable="dual && copyable(row, side)"
                                        @click="selectEntry(side, row)" @dblclick="openEntry(side, row)"
-                                       @keydown.enter.prevent="openEntry(side, row)"
+                                       @keydown.enter.exact.prevent="openEntry(side, row)"
                                        @keydown="showFileMenu($event, side, row)"
                                        @dragstart="startDrag($event, side, row)" @dragend="finishDrag"
                                        @dragover="allowDrop($event, side, row)" @drop="handleDrop($event, side, row)">
@@ -1194,7 +1246,7 @@ onUnmounted(() => {
         <el-empty v-else description="打开工作空间后可以查看后台任务" />
       </el-scrollbar>
       <el-scrollbar v-if="view === 'settings'" class="tool-view">
-        <SettingsView :theme="themePreference" @theme="setTheme" />
+        <SettingsView v-model:shortcuts="shortcuts" :theme="themePreference" @theme="setTheme" />
       </el-scrollbar>
     </el-main>
     </el-container>
