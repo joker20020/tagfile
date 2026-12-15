@@ -39,8 +39,7 @@ _RENDERER = MarkdownIt("commonmark", {"html": False}).enable(["table", "striketh
 _RENDERER.renderer.rules.update(link_open=_no_link, link_close=_no_link, image=_image_alt)
 
 
-def _render_text(data):
-    limit = _TEXT_BYTES
+def render_markdown(data: bytes, *, limit: int = _TEXT_BYTES):
     while True:
         text = data[:limit].decode("utf-8-sig", errors="replace")
         html = _RENDERER.render(text)
@@ -90,7 +89,7 @@ def describe_preview(path):
     if suffix in _MARKDOWN or suffix in _TEXT:
         with _open_regular(path, info) as stream:
             data = stream.read(_TEXT_BYTES + 1)
-        return {"kind": "markdown" if suffix in _MARKDOWN else "text", **_render_text(data)}
+        return {"kind": "markdown" if suffix in _MARKDOWN else "text", **render_markdown(data)}
     media = _media(suffix)
     if media is None:
         return {"kind": "unsupported"}

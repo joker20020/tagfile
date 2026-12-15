@@ -50,7 +50,8 @@ def configure():
     (DESKTOP / "updater.toml").write_text(
         f'endpoints = ["{RELEASES}/latest/download/latest.json"]\n'
         f'public_key = "{base64.b64encode(key).decode("ascii")}"\n'
-        'channel = "stable"\ninterval_seconds = 3600\nauto_download = false\n', encoding="utf-8",
+        'channel = "stable"\ninterval_seconds = 3600\nauto_download = false\n'
+        'request_timeout_seconds = 20\n', encoding="utf-8",
     )
     Settings.load(DESKTOP / "updater.toml")
     path = DESKTOP / "capabilities.toml"

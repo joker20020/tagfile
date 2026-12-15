@@ -24,6 +24,14 @@ permission = "settings:tray"
 allow = ["device"]
 
 [[capabilities.grants]]
+permission = "serpens:app-info"
+allow = ["version"]
+
+[[capabilities.grants]]
+permission = "settings:updates"
+allow = ["repository", "releases", "notes", "progress"]
+
+[[capabilities.grants]]
 permission = "desktop:taskbar"
 allow = ["main"]
 

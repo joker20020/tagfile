@@ -9,6 +9,7 @@ from .integrations import register_integrations
 from .jobs import Jobs
 from .local_commands import register_local
 from .platform.picker import create_picker
+from .update_settings import register_update_settings
 from .workspace.registry import WorkspaceRegistry, default_device_dir
 from .workspace.watch import WorkspaceWatch
 
@@ -19,6 +20,7 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
     view_lock = RLock()
     device_dir = device_dir or default_device_dir()
     register_tray_settings(app, device_dir)
+    register_update_settings(app)
     registry = WorkspaceRegistry(device_dir)
     jobs = Jobs(device_dir)
     watcher = WorkspaceWatch()
