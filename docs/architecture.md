@@ -163,7 +163,7 @@ Tagfile 0.3.0 使用同步协议 1.1，握手验证两端支持墓碑清理与�
 
 ## 8. Serpens 接入与验证
 
-Tagfile 使用 npm 发布的 `@serpens-app/cli`、`@serpens-app/api` 和 PyPI 发布的 `serpens-desktop`，版本统一为 0.4.0。更新客户端为 npm 包 `@serpens-app/plugin-updater`，Python 插件为 `vendor/` 下的正式构建 wheel，由 uv 锁定 SHA-256。下表是 Tagfile 的验收条件。先验证 Windows 安装包和真实 WebView2，再用独立的 Ubuntu 试验检验 Serpens 的跨平台能力。[Serpens 应用开发](https://github.com/joker20020/serpens/blob/main/docs/development.md) · [窗口与托盘](https://github.com/joker20020/serpens/blob/main/docs/windows-and-tray.md) · [发行与平台验收](https://github.com/joker20020/serpens/blob/main/docs/release.md)
+Tagfile 使用 npm 发布的 `@serpens-app/cli`、`@serpens-app/api` 和 PyPI 发布的 `serpens-desktop`，版本统一为 0.4.1。更新客户端为 npm 包 `@serpens-app/plugin-updater`，Python 插件为 `vendor/` 下的正式构建 wheel，由 uv 锁定 SHA-256。下表是 Tagfile 的验收条件。先验证 Windows 安装包和真实 WebView2，再用独立的 Ubuntu 试验检验 Serpens 的跨平台能力。[Serpens 应用开发](https://github.com/joker20020/serpens/blob/main/docs/development.md) · [窗口与托盘](https://github.com/joker20020/serpens/blob/main/docs/windows-and-tray.md) · [发行与平台验收](https://github.com/joker20020/serpens/blob/main/docs/release.md)
 
 项目直接使用官方 npm CLI。Vite 只扫描 Vue 入口，热更新与打包共用 Serpens 的资源生成流程。当前 CLI 缺少音视频策略，安装时由 `patch-package` 增加 `media-src blob:`。前端通过 `@serpens-app/api` 的 core、event、window 和 tray 模块访问宿主。`services/workspace.ts` 为文件、标签、后台任务、AI 和同步处理工作空间参数。Python 的 `app.py` 管理文档与窗格授权，`file_commands.py` 注册列表、搜索、预览和元数据命令，`platform/picker.py` 统一调度原生选择器。更新通道由 `@serpens-app/plugin-updater` 负责调用。
 

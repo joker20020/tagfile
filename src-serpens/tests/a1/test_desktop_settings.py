@@ -77,10 +77,23 @@ def test_title_bar_and_custom_tray(tmp_path, monkeypatch, mode, enabled, tray_av
             def setting(value):
                 return main.evaluate(f"""document.querySelector('.title-bar')?.dataset.trayEnabled === '{str(value).lower()}'""")
 
+            def check_title_bar():
+                # A native resize frame must not leave a strip above the WebView.
+                host.wait(lambda: main.desktop.control("is-resizable", None), "resizable window")
+                assert main.desktop.bounds(True).top == main.desktop.bounds().top
+                assert main.evaluate("document.querySelector('.title-bar').getBoundingClientRect().top === 0")
+
+            def check_menu_visibility(visible):
+                # A hidden WebView can still mount Vue and accept scripted clicks.
+                state = "visible" if visible else "hidden"
+                host.wait(lambda: bool(win32.is_visible(tray.hwnd)) == visible and
+                          tray.evaluate("document.visibilityState") == state, f"tray WebView {state}", timeout=5)
+
             host.wait(lambda: setting(not enabled), "loaded saved preference")
             host.wait(lambda: tray.evaluate("document.querySelectorAll('.tray-menu button').length === 2"), "custom menu")
             assert not main.control("is-decorated", None) and not tray.control("is-decorated", None)
-            assert not win32.is_visible(tray.hwnd)
+            check_title_bar()
+            check_menu_visibility(False)
             click(main, '[data-view="settings"]')
             host.wait(lambda: main.evaluate("Boolean(document.querySelector('.settings-page .el-switch'))"), "settings")
             click(main, '.settings-page .el-switch')
@@ -89,6 +102,7 @@ def test_title_bar_and_custom_tray(tmp_path, monkeypatch, mode, enabled, tray_av
             host.wait(lambda: win32.is_maximized(main.hwnd), "maximize")
             main.evaluate("""document.querySelector('.drag-area').dispatchEvent(new MouseEvent('dblclick')); null""")
             host.wait(lambda: not win32.is_maximized(main.hwnd), "double click restores")
+            check_title_bar()
             click(main, '.title-bar [aria-label="最小化"]')
             host.wait(lambda: win32.is_minimized(main.hwnd), "taskbar minimize")
             assert not main.tray.hidden and win32.is_visible(main.hwnd) and not notifications
@@ -116,21 +130,22 @@ def test_title_bar_and_custom_tray(tmp_path, monkeypatch, mode, enabled, tray_av
             def right_click():
                 win32.send_message(main.hwnd, win32_tray.TRAY_CALLBACK, (450 << 16) | 450,
                                    win32_tray.ICON_ID << 16 | win32_tray.WM_CONTEXTMENU)
-                host.wait(lambda: win32.is_visible(tray.hwnd), "custom tray menu")
+                check_menu_visibility(True)
                 assert not native_menus
                 assert tray.evaluate("document.body.scrollHeight <= innerHeight")
 
             right_click()
             tray.evaluate("window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'})); null")
-            host.wait(lambda: not win32.is_visible(tray.hwnd), "Esc dismisses popup")
+            check_menu_visibility(False)
             assert main.tray.hidden
             right_click()
             win32.send_message(tray.hwnd, 0x0010, 0, 0)
-            host.wait(lambda: not win32.is_visible(tray.hwnd), "Alt+F4 dismisses popup")
+            check_menu_visibility(False)
             assert tray.alive and main.tray.hidden
             right_click()
             click(tray, ".tray-menu button:first-of-type")
             host.wait(lambda: not main.tray.hidden and win32.is_visible(main.hwnd), "restore original window")
+            check_menu_visibility(False)
             assert main.session is session
             click(main, '.title-bar [aria-label="最小化"]')
             host.wait(lambda: win32.is_minimized(main.hwnd), "minimized before taskbar close")
