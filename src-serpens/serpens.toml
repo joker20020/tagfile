@@ -22,7 +22,7 @@ windows = "icons/tagfile.ico"
 linux = "icons/tagfile.png"
 
 [runtime]
-# The typed updater client uses the project timeout for its 30 s manifest check.
+# Allow the 30 s manifest check to finish before the default IPC deadline.
 request_timeout_ms = 35000
 
 [plugins.updater]

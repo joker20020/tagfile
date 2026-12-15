@@ -1,12 +1,12 @@
 # Tagfile 稳定版发行
 
-桌面运行时使用 PyPI 的 `serpens-desktop==0.4.1`，前端使用 npm 的 `@serpens-app/cli@0.4.1`、`@serpens-app/api@0.4.1` 和 `@serpens-app/plugin-updater@0.1.0`。Windows x64 WebView2 Loader 随框架 wheel 提供。Python 更新插件直接安装[仓库锁定的 wheel](../vendor/README.md)，无需构建插件源码。
+桌面运行时使用 PyPI 的 `serpens-desktop==0.4.1`，前端使用 npm 的 `@serpens-app/cli@0.4.1`、`@serpens-app/api@0.4.1` 和 `@serpens-app/plugin-updater@0.1.1`。Windows x64 WebView2 Loader 随框架 wheel 提供。Python 更新插件直接安装[仓库锁定的 wheel](../vendor/README.md)，无需构建插件源码。
 
 ## 检查更新与下载
 
 「设置 → 应用更新」显示当前安装版本，并提供项目仓库和发布页链接。只有启用稳定更新的发行构建才会检查更新。下载进度依据安装包的实际写入量计算，校验通过后才能安装。切换到其他页面不影响正在进行的下载。
 
-若提示更新清单不可用或下载失败，可查看[更新插件诊断与复现记录](updater-diagnostics.md)。下载重试会从头开始。需要手动更新时，选择与本机系统及当前运行模式一致的安装包。
+若提示更新清单不可用或下载失败，可查看[更新插件诊断与复现记录](updater-diagnostics.md)。0.1.1 会在请求时限内对暂时性错误最多重试两次。在同一次运行中，若保留了部分下载且服务端支持范围请求，可点击「继续下载」。服务端若返回完整文件，进度会从头计算。需要手动更新时，选择与本机系统及当前运行模式一致的安装包。
 
 ## 配置发行密钥
 

@@ -29,7 +29,7 @@ allow = ["version"]
 
 [[capabilities.grants]]
 permission = "settings:updates"
-allow = ["repository", "releases", "notes", "progress"]
+allow = ["repository", "releases", "notes"]
 
 [[capabilities.grants]]
 permission = "desktop:taskbar"

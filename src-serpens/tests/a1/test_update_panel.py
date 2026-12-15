@@ -28,7 +28,6 @@ def test_update_helpers(tmp_path, monkeypatch):
     assert not visit(page="https://invalid.example")
     assert visit(page="repository") and visit(page="releases")
     assert opened == [REPOSITORY, REPOSITORY + "/releases/latest"]
-    assert app.commands["settings.updates.progress"].handler(scope="progress") == {}
     render = app.commands["settings.updates.notes"].handler
     result = render(scope="notes", notes="### 日志\n\n- **修复**\n- [示例](https://example.org)\n<script>x</script>\n![外部](https://example.net)")
     assert "<h3>日志</h3>" in result["html"] and "<strong>修复</strong>" in result["html"]
@@ -74,20 +73,38 @@ def test_update_panel_with_retry_and_progress(mode, tmp_path, monkeypatch):
     proceed = Event()
     attempts = []
 
-    class SlowBody(BytesIO):
+    offsets = []
+
+    class PartialBody(BytesIO):
         def read1(self, n):
-            if self.tell() and not proceed.wait(12):
+            if self.tell():
                 raise TimeoutError
             return super().read1(n)
 
-    def fetch(endpoint):
-        attempts.append(endpoint)
-        if attempts.count(endpoint) <= (3 if endpoint == url else 1):
-            raise TimeoutError
-        return SlowBody(binary) if endpoint == url else BytesIO(feed)
+    class ResumedBody(BytesIO):
+        status = 206
+        headers = {"Content-Range": f"bytes {len(binary)//2}-{len(binary)-1}/{len(binary)}"}
 
-    # Suppress only the scheduled check. Exercise the settings buttons via IPC.
-    monkeypatch.setattr(Updater, "start", lambda client: setattr(client, "fetch", fetch))
+        def read1(self, n):
+            if not proceed.wait(12):
+                raise TimeoutError
+            return super().read1(n)
+
+    def fetch(endpoint, *, timeout, deadline, offset):
+        attempts.append(endpoint)
+        if endpoint != url:
+            if attempts.count(endpoint) == 1:
+                raise TimeoutError
+            return BytesIO(feed)
+        offsets.append(offset)
+        if len(offsets) == 1:
+            return PartialBody(binary)
+        if len(offsets) <= 3:
+            raise TimeoutError
+        return ResumedBody(binary[offset:])
+
+    monkeypatch.setattr(Updater, "start", lambda client: None)
+    monkeypatch.setattr("serpens_updater.updater.fetch_https", fetch)
     opened = []
     monkeypatch.setattr("webbrowser.open", lambda link: opened.append(link) or True)
     profile = tmp_path / "profile"
@@ -117,12 +134,12 @@ def test_update_panel_with_retry_and_progress(mode, tmp_path, monkeypatch):
             assert not window.evaluate("!!document.querySelector('.updates .el-alert')")
             wait("document.querySelector('.updates .el-alert')?.textContent.includes('下载中断')")
             assert attempts.count(url) == 3
-            wait("document.querySelector('.update-actions .el-button--primary')?.textContent.includes('重新下载')")
+            wait("document.querySelector('.update-actions .el-button--primary')?.textContent.includes('继续下载')")
             click(".update-actions .el-button--primary")
             try:
                 wait("document.querySelector('.download-progress')?.textContent.includes('50%')")
                 wait("document.querySelector('.download-progress .el-progress-bar__inner')?.style.width === '50%'")
-                assert attempts.count(url) == 4 and len(attempts) == 6
+                assert offsets == [0] + [len(binary) // 2] * 3 and len(attempts) == 6
                 click('[data-view="files"]')
                 click('[data-view="settings"]')
                 wait("document.querySelector('.download-progress')?.textContent.includes('50%')")

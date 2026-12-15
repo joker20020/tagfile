@@ -1511,14 +1511,14 @@ wheels = [
 
 [[package]]
 name = "serpens-updater"
-version = "0.1.0"
-source = { path = "../vendor/serpens_updater-0.1.0-py3-none-any.whl" }
+version = "0.1.1"
+source = { path = "../vendor/serpens_updater-0.1.1-py3-none-any.whl" }
 dependencies = [
     { name = "cryptography" },
     { name = "serpens-desktop" },
 ]
 wheels = [
-    { filename = "serpens_updater-0.1.0-py3-none-any.whl", hash = "sha256:7de73c5ee8eab5ae5c02fae03bcf933d3f1e28bb44577a1e95711b9d679b7d3b" },
+    { filename = "serpens_updater-0.1.1-py3-none-any.whl", hash = "sha256:cac9f833c6acf20c3e87648278050d641ba8648977a5c6eb3aaccbbe481e63ec" },
 ]
 
 [package.metadata]
@@ -1628,7 +1628,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2" },
     { name = "pypdfium2", specifier = ">=4" },
     { name = "serpens-desktop", specifier = "==0.4.1" },
-    { name = "serpens-updater", path = "../vendor/serpens_updater-0.1.0-py3-none-any.whl" },
+    { name = "serpens-updater", path = "../vendor/serpens_updater-0.1.1-py3-none-any.whl" },
     { name = "watchdog", specifier = ">=6" },
 ]
 

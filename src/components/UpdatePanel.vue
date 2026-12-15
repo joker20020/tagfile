@@ -9,7 +9,6 @@ import { version as buildVersion } from '../../package.json'
 import { notify } from '../services/notify'
 
 type Action = 'check' | 'download' | 'install'
-interface Progress { version: string; downloaded: number; total: number }
 const channel = 'stable'
 const repository = 'https://github.com/joker20020/tagfile'
 const currentVersion = ref(buildVersion)
@@ -17,9 +16,8 @@ const connection = ref<'loading' | 'available' | 'unconfigured' | 'error'>('load
 const status = ref<UpdateResult>({ state: 'idle', version: '', notes: '', error: '' })
 const action = ref<Action | null>(null)
 const requestError = ref('')
-const retry = ref(0)
 const notesHtml = ref('')
-const progress = ref<Progress>()
+
 const labels: Record<string, string> = {
   idle: '等待检查', checking: '正在检查', available: '有可用更新', downloading: '正在下载',
   ready: '可以安装', up_to_date: '已是最新版本', installing: '正在启动安装', error: '更新失败',
@@ -27,19 +25,35 @@ const labels: Record<string, string> = {
 }
 const errors: Record<string, string> = {
   feed_unavailable: '无法获取或验证更新清单，请检查 GitHub 连接后重试。',
-  download_failed: '下载中断或写入失败。请检查网络和磁盘空间，重试将重新下载。',
+  download_failed: '下载中断或写入失败。',
   invalid_download: '安装包大小或校验值不匹配，已停止安装。请重新检查更新。',
   install_unavailable: '无法启动安装程序，请检查安装权限或前往发布页手动更新。',
   no_update: '暂无可下载的版本，请重新检查更新。',
   update_not_ready: '安装包尚未就绪，请重新检查更新。',
 }
-const message = computed(() => requestError.value || (status.value.error &&
-  (errors[status.value.error] || '更新失败，请重新检查更新。')))
+const reasons: Record<string, string> = {
+  network: '网络连接失败', timeout: '连接超时', tls: 'TLS 连接异常', disk: '请检查磁盘空间和写入权限',
+  signature: '更新签名无效', manifest: '清单格式异常', truncated: '服务器返回的内容不完整',
+  invalid_range: '下载范围不匹配', invalid_url: '下载地址无效', digest_mismatch: '文件摘要不匹配', size_mismatch: '文件大小不匹配',
+}
+const message = computed(() => {
+  if (requestError.value) return requestError.value
+  const { error, reason, httpStatus } = status.value
+  const detail = httpStatus ? 'HTTP ' + httpStatus : reasons[reason || '']
+  return error ? (errors[error] || '更新失败，请重新检查更新。') + (detail ? '（' + detail + '）' : '') : ''
+})
 const downloading = computed(() => action.value === 'download' || status.value.state === 'downloading')
-const retrying = computed(() => !!retry.value || (action.value === 'check' && status.value.error === 'feed_unavailable')
-  || (action.value === 'download' && status.value.error === 'download_failed'))
+const retrying = computed(() => status.value.stage === 'retry')
 const busy = computed(() => !!action.value || ['checking', 'downloading', 'installing'].includes(status.value.state))
-const canRetryDownload = computed(() => status.value.error === 'download_failed' && !!status.value.version)
+const canRetryDownload = computed(() => !!status.value.version && status.value.state === 'error' &&
+  status.value.stage === 'download' && !!status.value.retryable)
+const resumable = computed(() => canRetryDownload.value && (status.value.downloadedBytes ?? 0) > 0 &&
+  (status.value.downloadedBytes ?? 0) < (status.value.totalBytes ?? 0))
+const progress = computed(() => {
+  const { totalBytes, downloadedBytes, state } = status.value
+  if (!totalBytes || downloadedBytes === undefined || !(state === 'downloading' || resumable.value)) return
+  return { downloaded: downloadedBytes, total: totalBytes }
+})
 const percentage = computed(() => progress.value
   ? Math.min(99, Math.floor(100 * progress.value.downloaded / progress.value.total)) : 0)
 const mib = (bytes: number) => (bytes / 1048576).toFixed(1)
@@ -88,27 +102,20 @@ async function connect() {
 }
 
 // Recover status after navigation or a missed event. Never guess the number of bytes.
-watch([() => status.value.state, () => status.value.version, downloading], ([state, version, active], _, onCleanup) => {
-  progress.value = undefined
-  if (!active && !['checking', 'busy'].includes(state)) return
+watch(() => status.value.state, (state, _, onCleanup) => {
+  if (!['checking', 'downloading', 'busy'].includes(state)) return
   let stopped = false
-  let timer: number | undefined
+  let timer: number
   onCleanup(() => { stopped = true; window.clearTimeout(timer) })
   async function poll() {
-    try {
-      if (state === 'downloading') {
-        const p = await invoke<Progress>('settings.updates.progress', { scope: 'progress' })
-        if (!stopped) progress.value = p.version === version && p.total > 0 ? p : undefined
-      }
-    } catch { if (!stopped) progress.value = undefined }
-    if (stopped) return
+    const before = revision
     try {
       const next = await updater.status(channel)
-      if (!stopped && (next.state !== state || next.version !== version)) applyStatus(next)
+      if (!stopped && before === revision) applyStatus(next)
     } catch { /* The next status event can still arrive. */ }
-    if (!stopped) timer = window.setTimeout(poll, 500)
+    if (!stopped) timer = window.setTimeout(poll, 1000)
   }
-  void poll()
+  timer = window.setTimeout(poll, 1000)
 })
 
 async function run(command: Action) {
@@ -125,24 +132,15 @@ async function run(command: Action) {
       if (!disposed) applyStatus(await updater.install(channel, version))
       return
     }
-    for (let attempt = 0; attempt < 3 && !disposed; attempt++) {
-      if (attempt) {
-        retry.value = attempt
-        await new Promise(resolve => window.setTimeout(resolve, attempt * 1000))
-        if (disposed || (command === 'download' && status.value.version !== version)) return
-      }
-      retry.value = 0
-      const result = command === 'download'
-        ? await updater.download(channel, { timeoutMs: 1_210_000 })
-        : await updater.check(channel)
-      applyStatus(result.state === 'busy' ? await updater.status(channel) : result)
-      if (command === 'check' ? result.error !== 'feed_unavailable' : result.error !== 'download_failed') break
-    }
+    const result = command === 'download'
+      ? await updater.download(channel, { timeoutMs: 1_210_000 })
+      : await updater.check(channel, { timeoutMs: 35_000 })
+    applyStatus(result.state === 'busy' ? await updater.status(channel) : result)
   } catch {
     requestError.value = { check: '检查更新超时或连接失败，请稍后重试。', download: '无法完成下载，请稍后重试。',
       install: '安装程序未能启动，请重新检查更新。' }[command]
     try { applyStatus(await updater.status(channel)) } catch { connection.value = 'error' }
-  } finally { action.value = null; retry.value = 0 }
+  } finally { action.value = null }
 }
 
 onMounted(async () => {
@@ -177,16 +175,16 @@ onUnmounted(() => {
       </div>
       <el-tag v-if="connection === 'available'" disable-transitions aria-live="polite"
               :type="retrying ? 'warning' : status.state === 'error' ? 'danger' : ['ready', 'up_to_date'].includes(status.state) ? 'success' : 'info'">
-        {{ retry ? '即将重试 ' + retry + '/2' : retrying ? '正在重试' : labels[status.state] || '更新状态未知' }}{{ status.version ? ' · v' + status.version : '' }}
+        {{ retrying ? '即将重试' : labels[status.state] || '更新状态未知' }}{{ status.version ? ' · v' + status.version : '' }}
       </el-tag>
       <el-tag v-else disable-transitions type="info" aria-live="polite">
         {{ connection === 'loading' ? '正在连接更新组件' : connection === 'unconfigured' ? '未配置发行更新' : '更新组件连接失败' }}
       </el-tag>
     </div>
 
-    <div v-if="downloading || status.state === 'ready'" class="download-progress">
+    <div v-if="downloading || resumable || status.state === 'ready'" class="download-progress">
       <div class="update-row">
-        <el-text size="small">{{ status.state === 'ready' ? '已下载并通过校验' : retry ? '等待重新下载' :
+        <el-text size="small">{{ status.state === 'ready' ? '已下载并通过校验' : retrying ? '等待重试' : resumable ? '已保留下载进度' :
           progress ? (progress.downloaded >= progress.total ? '正在校验安装包' : '正在下载更新') : '正在连接下载源' }}</el-text>
         <el-text v-if="progress" type="info" size="small">{{ mib(progress.downloaded) }} / {{ mib(progress.total) }} MiB</el-text>
       </div>
@@ -206,7 +204,7 @@ onUnmounted(() => {
         {{ connection === 'error' ? '重新连接' : '检查更新' }}
       </el-button>
       <el-button v-if="status.state === 'available' || downloading || canRetryDownload" type="primary" :icon="Download"
-                 :loading="downloading" :disabled="busy" @click="run('download')">{{ canRetryDownload ? '重新下载' : '下载更新' }}</el-button>
+                 :loading="downloading" :disabled="busy" @click="run('download')">{{ resumable ? '继续下载' : canRetryDownload ? '重新下载' : '下载更新' }}</el-button>
       <el-button v-if="['ready', 'installing'].includes(status.state)" type="primary" :loading="action === 'install'"
                  :disabled="busy" @click="run('install')">安装更新</el-button>
       <el-link :href="repository + '/releases/latest'" target="_blank" rel="noopener noreferrer" type="primary"
