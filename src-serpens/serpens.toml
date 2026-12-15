@@ -1,6 +1,6 @@
 [app]
 id = "tagfile"
-version = "0.3.4"
+version = "0.3.5"
 title = "Tagfile"
 startup_timeout_ms = 45000
 entry = "tagfile.app:create_app"

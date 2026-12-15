@@ -57,7 +57,8 @@ def test_release_config_and_update_roundtrip(tmp_path, monkeypatch):
         release.verify_previous(path, version)
     for platform in ("windows", "linux"):
         for mode in ("brownfield", "isolation"):
-            for current, expected in (("0.3.2", "available"), ("0.3.3", "available"), (version, "up_to_date")):
+            for current, expected in (("0.3.1", "available"), ("0.3.2", "available"), ("0.3.3", "available"),
+                                      ("0.3.4", "available"), (version, "up_to_date")):
                 client = Updater(settings, "tagfile", current, f"{platform}-x86_64-{mode}", tmp_path,
                                  fetch=lambda _: BytesIO(path.read_bytes()))
                 assert client.check()["state"] == expected
