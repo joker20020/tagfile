@@ -954,7 +954,7 @@ onUnmounted(() => {
                  :title="dark ? '切换为浅色外观' : '切换为深色外观'" @click="setTheme(dark ? 'light' : 'dark')" />
     </el-aside>
     <el-container class="app-content" direction="vertical">
-    <el-header class="app-header" height="auto">
+    <el-header v-show="view !== 'devices'" class="app-header" height="auto">
       <el-space wrap>
         <el-select v-if="!dual || !hasWorkspace" class="workspace-picker" aria-label="工作空间" placeholder="选择工作空间"
                    :model-value="workspaceId || undefined" :disabled="busy || !spaces.length"
@@ -1235,8 +1235,7 @@ onUnmounted(() => {
                         @locate="locateWorkspace" @forget="forgetWorkspace" />
       </el-scrollbar>
       <el-scrollbar v-if="visited.has('devices')" v-show="view === 'devices'" class="tool-view">
-        <SyncView :workspace-id="workspaceId" :directory="currentPane.directory"
-                     @joined="space => run(async () => { await getSpaces(); await openPane(focused, space.id) })" />
+        <SyncView :workspace-id="workspaceId" :workspaces="spaces" :refresh-spaces="getSpaces" />
       </el-scrollbar>
       <el-scrollbar v-if="view === 'ai'" class="tool-view">
         <AiPanel :key="workspaceId" :workspace-id="workspaceId" :results-revision="analysisRevision" @changed="run(reloadAll)" />

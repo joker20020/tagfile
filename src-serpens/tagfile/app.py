@@ -27,6 +27,8 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
     app.event("workspace.changed", permission="workspace:read", scope="scope")
     views = WeakKeyDictionary()
     pane_views = WeakKeyDictionary()
+    sync_views = WeakKeyDictionary()
+    local_sync = None
     local_view = None
     local_panes = None
     availability = {}
@@ -80,6 +82,34 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
     def command(command_name, permission, **params):
         return app.command(command_name, permission=permission, scope="scope",
                            params={"scope": str, **params}, with_context=True)
+
+    def selected_sync(context):
+        return local_sync if context.window is None else sync_views.get(context.window)
+
+    def set_sync(context, identity):
+        nonlocal local_sync
+        if context.window is None:
+            local_sync = identity
+        else:
+            sync_views[context.window] = identity
+
+    @command("sync.select", "workspace:edit", workspaceId=str)
+    def select_sync(*, scope, workspaceId, context):
+        with view_lock:
+            context.check_cancelled()
+            registry.store(workspaceId)
+            set_sync(context, workspaceId)
+            return registry.get(workspaceId).view()
+
+    def require_sync(context, workspace_id):
+        with view_lock:
+            context.check_cancelled()
+            selected = selected_sync(context)
+            if selected is None:
+                return require_workspace(context, workspace_id)
+            if selected != workspace_id:
+                raise PermissionError("同步空间已经切换。")
+            return registry.store(workspace_id)
 
     def release_workspace(workspace_id):
         jobs.cancel_workspace(workspace_id)
@@ -185,6 +215,8 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
             slots = panes(context)
             context.check_cancelled()
             registry.forget(workspaceId)
+            if selected_sync(context) == workspaceId:
+                set_sync(context, "")
             release_workspace(workspaceId)
             availability.pop(workspaceId, None)
             if slots is not None:
@@ -196,7 +228,7 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
 
     register_local(command, require_workspace, jobs, pick_external, device_dir, require_workspaces)
     synchronization, analysis = register_integrations(
-        command, registry, jobs, device_dir, require_workspace, pick_external, open_workspace,
+        command, registry, jobs, device_dir, require_workspace, pick_external, open_workspace, require_sync,
     )
     register_files(
         command, registry=registry, device_dir=device_dir, watcher=watcher, view_lock=view_lock,

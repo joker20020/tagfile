@@ -1,7 +1,7 @@
 from functools import cache
 
 
-def register_integrations(command, registry, jobs, device_dir, require_workspace, pick_external, activate):
+def register_integrations(command, registry, jobs, device_dir, require_workspace, pick_external, activate, require_sync):
     @cache
     def synchronization():
         from .sync.service import SyncService
@@ -17,6 +17,12 @@ def register_integrations(command, registry, jobs, device_dir, require_workspace
     @command("sync.device", "workspace:edit", action=str, values=dict)
     def sync_device(*, scope, action, values, context):
         context.check_cancelled()
+        if action == "chooseCA":
+            path = pick_external("file", context)
+            return str(path) if path is not None else None
+        if action == "chooseWorkspace":
+            folder = pick_external("directory", context)
+            return activate(folder, context) if folder is not None else None
         service = synchronization()
         if action == "state":
             return {**service.identity(), "peers": service.peers(), "relay": service.relay_status()}
@@ -59,7 +65,20 @@ def register_integrations(command, registry, jobs, device_dir, require_workspace
 
     @command("sync.workspace", "workspace:edit", workspaceId=str, action=str, values=dict)
     def sync_workspace(*, scope, workspaceId, action, values, context):
-        require_workspace(context, workspaceId)
+        require_sync(context, workspaceId)
+        if action == "chooseDirectory":
+            from .sync.checkpoints import validate_path
+
+            folder = pick_external("directory", context)
+            if folder is None:
+                return None
+            require_sync(context, workspaceId)
+            directory = folder.resolve(strict=True)
+            root = registry.get(workspaceId).root
+            if not directory.is_dir() or not directory.is_relative_to(root):
+                raise ValueError("请选择同步空间内的目录。")
+            relative = "" if directory == root else directory.relative_to(root).as_posix()
+            return validate_path(relative, empty=True)
         service = synchronization()
         if action == "state":
             return service.status(workspaceId)
