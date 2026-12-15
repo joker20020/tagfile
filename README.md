@@ -2,7 +2,7 @@
 
 Tagfile 是一款面向 Windows 11 x64 的桌面文件管理器。打开任意文件夹作为工作空间，用标签和自定义字段整理文件，再按需同步到自己的其他设备。应用可以连接你选择的文本或多模态模型，生成标签和字段建议。
 
-**已发布版本为 [0.3.3](https://github.com/joker20020/tagfile/releases/tag/v0.3.3)。** 本版升级到 Serpens 0.4.0，新增音频预览、自绘标题栏和托盘菜单。Windows 双机、真实模型端点和 Ubuntu 桌面验收见[分阶段验收记录](docs/superpowers/plans/2026-12-12-tagfile-implementation.md)。
+**[下载 Tagfile v0.3.4](https://github.com/joker20020/tagfile/releases/tag/v0.3.4)**。本版升级到 Serpens 0.4.1，修复了 Windows 托盘右键菜单空白和自绘标题栏上方出现白条的问题。Windows 双机、真实模型端点和 Ubuntu 桌面验收见[分阶段验收记录](docs/superpowers/plans/2026-12-12-tagfile-implementation.md)。
 
 ## 主要功能
 
