@@ -38,7 +38,7 @@ const themes = [
       <div class="settings-row">
         <div>
           <el-text tag="strong">关闭窗口时收起到托盘</el-text>
-          <el-text tag="p" type="info" size="small">开启后，点击关闭按钮可在后台继续运行。右键托盘图标可打开或退出应用。最小化始终保留在任务栏。</el-text>
+          <el-text tag="p" type="info" size="small">启动时显示托盘图标。开启后，关闭窗口会在后台继续运行，右键托盘图标可退出。最小化始终保留在任务栏。</el-text>
         </div>
         <el-button v-if="trayError" :icon="Refresh" @click="updateTrayPreference()">重试</el-button>
         <el-switch v-else aria-label="关闭窗口时收起到托盘" :model-value="trayEnabled ?? false"

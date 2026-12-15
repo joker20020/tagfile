@@ -94,6 +94,15 @@ def test_title_bar_and_custom_tray(tmp_path, monkeypatch, mode, enabled, tray_av
             assert not main.control("is-decorated", None) and not tray.control("is-decorated", None)
             check_title_bar()
             check_menu_visibility(False)
+            assert main.tray.registered == tray_available
+            assert win32.is_visible(main.hwnd) and not main.tray.hidden
+            if tray_available:
+                win32.send_message(main.hwnd, win32_tray.TRAY_CALLBACK, (450 << 16) | 450,
+                                   win32_tray.ICON_ID << 16 | win32_tray.WM_CONTEXTMENU)
+                check_menu_visibility(True)
+                click(tray, ".tray-menu button:first-of-type")
+                check_menu_visibility(False)
+                assert main.tray.registered and not native_menus
             click(main, '[data-view="settings"]')
             host.wait(lambda: main.evaluate("Boolean(document.querySelector('.settings-page .el-switch'))"), "settings")
             click(main, '.settings-page .el-switch')
@@ -105,7 +114,8 @@ def test_title_bar_and_custom_tray(tmp_path, monkeypatch, mode, enabled, tray_av
             check_title_bar()
             click(main, '.title-bar [aria-label="最小化"]')
             host.wait(lambda: win32.is_minimized(main.hwnd), "taskbar minimize")
-            assert not main.tray.hidden and win32.is_visible(main.hwnd) and not notifications
+            assert not main.tray.hidden and win32.is_visible(main.hwnd)
+            assert main.tray.registered == tray_available
             main.control("unminimize", None)
             click(main, '.settings-page input[value="dark"]')
             host.wait(lambda: tray.evaluate('document.documentElement.classList.contains("dark")'), "dark tray theme")
@@ -114,11 +124,11 @@ def test_title_bar_and_custom_tray(tmp_path, monkeypatch, mode, enabled, tray_av
             click(main, '.title-bar .close')
             if not enabled:
                 host.wait(lambda: not main.alive, "close exits with tray disabled")
-                assert not notifications
+                assert not main.tray.registered
                 return
 
             if not tray_available:
-                host.wait(lambda: win32_tray.NIM_ADD in notifications, "tray registration rejected")
+                host.wait(lambda: notifications.count(win32_tray.NIM_ADD) >= 2, "registration retried on close")
                 assert not main.tray.hidden and win32.is_visible(main.hwnd)
                 assert main.alive and not host.quit_requested.is_set()
                 return
@@ -147,6 +157,7 @@ def test_title_bar_and_custom_tray(tmp_path, monkeypatch, mode, enabled, tray_av
             host.wait(lambda: not main.tray.hidden and win32.is_visible(main.hwnd), "restore original window")
             check_menu_visibility(False)
             assert main.session is session
+            assert main.tray.registered
             click(main, '.title-bar [aria-label="最小化"]')
             host.wait(lambda: win32.is_minimized(main.hwnd), "minimized before taskbar close")
             win32.send_message(main.hwnd, 0x0010, 0, 0)  # WM_CLOSE / Alt+F4

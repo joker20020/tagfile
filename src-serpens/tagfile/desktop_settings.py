@@ -4,6 +4,8 @@ import sys
 
 from serpens import App
 
+from .platform.resident_tray import install_resident_tray
+
 from .workspace.records import read_json, write_json
 
 
@@ -23,6 +25,7 @@ def _minimize_to_taskbar():
 
 
 def register_tray_settings(app: App, device_dir: Path) -> None:
+    install_resident_tray()
     path = device_dir / "desktop-settings.json"
 
     @app.command("desktop.minimize", permission="desktop:taskbar", scope="scope",

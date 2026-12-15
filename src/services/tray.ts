@@ -16,7 +16,7 @@ async function interceptClose() {
       // A taskbar close may target an already minimized window. Restore its
       // placement before hiding it so the tray can bring it back in one click.
       if (await current.isMinimized()) await current.unminimize()
-      // Serpens registers the tray icon before hiding the main window.
+      // Keep the startup icon and hide the main window.
       await current.minimize()
     } catch {
       notify('error', '无法收起到托盘，请重试。')
