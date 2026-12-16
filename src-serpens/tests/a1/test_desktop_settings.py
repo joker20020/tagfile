@@ -109,6 +109,11 @@ def test_title_bar_and_custom_tray(tmp_path, monkeypatch, mode, enabled, tray_av
             host.wait(lambda: setting(enabled), "change takes effect without restart")
             click(main, '.title-bar [aria-label="最大化"]')
             host.wait(lambda: win32.is_maximized(main.hwnd), "maximize")
+            # A correctly sized WebView can still sit in an HWND that covers the taskbar.
+            work = main.desktop.control("current-monitor", None)["workArea"]
+            for area in ("outer", "inner"):
+                assert main.desktop.control(f"{area}-position", None) == work["position"]
+                assert main.desktop.control(f"{area}-size", None) == work["size"]
             main.evaluate("""document.querySelector('.drag-area').dispatchEvent(new MouseEvent('dblclick')); null""")
             host.wait(lambda: not win32.is_maximized(main.hwnd), "double click restores")
             check_title_bar()

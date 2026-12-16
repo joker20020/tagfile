@@ -1,4 +1,4 @@
-"""Tagfile host adapters for Serpens 0.4.1's hide-only tray lifecycle.
+"""Tagfile host adapters for Serpens 0.4.2's hide-only tray lifecycle.
 
 Keep the framework's menu window, callbacks and shutdown. Remove these adapters
 when the host supports registration independent of main-window visibility.

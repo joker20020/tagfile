@@ -3,7 +3,7 @@ name = "tagfile"
 version = "0.3.5"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "serpens-desktop==0.4.1",
+    "serpens-desktop==0.4.2",
     "serpens-updater==0.1.1",
     "agentscope>=2.0.10,<2.1",
     "av>=19,<20",
@@ -20,8 +20,8 @@ dependencies = [
 [dependency-groups]
 dev = ["pytest>=9"]
 
-[tool.uv.sources]
-serpens-updater = { path = "../vendor/serpens_updater-0.1.1-py3-none-any.whl" }
+[tool.uv]
+no-build-package = ["serpens-desktop", "serpens-updater"]
 
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib"

@@ -1497,7 +1497,7 @@ wheels = [
 
 [[package]]
 name = "serpens-desktop"
-version = "0.4.1"
+version = "0.4.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
@@ -1506,25 +1506,19 @@ dependencies = [
     { name = "tomlkit" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/22/3e/e944dd9389fab499bb418e11af0471d26e248681f43597f9c531e638b3aa/serpens_desktop-0.4.1-py3-none-any.whl", hash = "sha256:f3acc1a680579166a2004ab19ae88a80441e198f40f0e7e1aaf618b425797b4b", size = 461275, upload-time = "2026-12-15T05:39:16.768Z" },
+    { url = "https://files.pythonhosted.org/packages/22/ad/369c17ff76737f976f864a9cb27b3339309d87f8d93386fd4082ce079704/serpens_desktop-0.4.2-py3-none-any.whl", hash = "sha256:330a3b2fdb9b104bc3fb2bb0d09256e87c42c182fdb926e0be768818c76b0625", size = 461552, upload-time = "2026-12-16T16:05:49.481Z" },
 ]
 
 [[package]]
 name = "serpens-updater"
 version = "0.1.1"
-source = { path = "../vendor/serpens_updater-0.1.1-py3-none-any.whl" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
     { name = "serpens-desktop" },
 ]
 wheels = [
-    { filename = "serpens_updater-0.1.1-py3-none-any.whl", hash = "sha256:cac9f833c6acf20c3e87648278050d641ba8648977a5c6eb3aaccbbe481e63ec" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "cryptography", specifier = ">=45" },
-    { name = "serpens-desktop", specifier = ">=0.4.0" },
+    { url = "https://files.pythonhosted.org/packages/cd/67/4e5a10ae21c359b086fd4333f3a84ca98977ca1eb014dd3db9e472edd13b/serpens_updater-0.1.1-py3-none-any.whl", hash = "sha256:cac9f833c6acf20c3e87648278050d641ba8648977a5c6eb3aaccbbe481e63ec", size = 16925, upload-time = "2026-12-16T15:25:02.883Z" },
 ]
 
 [[package]]
@@ -1627,8 +1621,8 @@ requires-dist = [
     { name = "pillow", specifier = ">=11" },
     { name = "pydantic", specifier = ">=2" },
     { name = "pypdfium2", specifier = ">=4" },
-    { name = "serpens-desktop", specifier = "==0.4.1" },
-    { name = "serpens-updater", path = "../vendor/serpens_updater-0.1.1-py3-none-any.whl" },
+    { name = "serpens-desktop", specifier = "==0.4.2" },
+    { name = "serpens-updater", specifier = "==0.1.1" },
     { name = "watchdog", specifier = ">=6" },
 ]
 
