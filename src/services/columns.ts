@@ -1,7 +1,17 @@
 import { computed, ref, watch } from 'vue'
 import { t, locale } from '@/i18n'
 import type { Entry } from '@/types/entry'
-import { defaultColumns, fileSize, orderedColumns, parseColumns, timestamp, type Column } from '@/lib/fileColumns'
+import {
+  defaultColumns,
+  fileSize,
+  orderedColumns,
+  parseColumns,
+  parseWidths,
+  timestamp,
+  type Column,
+  type Header,
+  type Widths,
+} from '@/lib/fileColumns'
 
 const key = 'tagfile.columns.v1'
 function load() {
@@ -22,8 +32,31 @@ watch(selectedColumns, (value) => {
   }
 })
 
-export function columnLabel(id: Column) {
+const widthsKey = 'tagfile.columnWidths.v1'
+function loadWidths(): Widths {
+  try {
+    return parseWidths(JSON.parse(localStorage.getItem(widthsKey) ?? 'null'))
+  } catch {
+    return {}
+  }
+}
+
+export const columnWidths = ref(loadWidths())
+export function resetWidths() {
+  columnWidths.value = {}
+}
+watch(columnWidths, (value) => {
+  try {
+    localStorage.setItem(widthsKey, JSON.stringify(value))
+  } catch {
+    /* Session only. */
+  }
+})
+
+export function columnLabel(id: Header) {
   switch (id) {
+    case 'name':
+      return t('name')
     case 'tags':
       return t('tags')
     case 'modifiedAt':
@@ -40,22 +73,6 @@ export function columnLabel(id: Column) {
       return t('description')
     default:
       return id.slice(6)
-  }
-}
-
-export function columnWidth(id: Column) {
-  switch (id) {
-    case 'tags':
-      return 'minmax(54px, .45fr)'
-    case 'modifiedAt':
-    case 'createdAt':
-      return '118px'
-    case 'size':
-      return '76px'
-    case 'type':
-      return '66px'
-    default:
-      return 'minmax(130px, .55fr)'
   }
 }
 

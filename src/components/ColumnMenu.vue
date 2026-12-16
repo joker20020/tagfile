@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { defaultColumns, standardColumns, type Column } from '@/lib/fileColumns'
-import { columnLabel, selectedColumns } from '@/services/columns'
+import { columnLabel, columnWidths, resetWidths, selectedColumns } from '@/services/columns'
 
 const props = defineProps<{ fields: string[] }>()
 const options = computed<Column[]>(() => [
@@ -65,6 +65,10 @@ function toggle(id: Column, checked: boolean | 'indeterminate') {
         </DropdownMenuCheckboxItem>
       </template>
       <DropdownMenuSeparator />
+      <DropdownMenuItem data-widths-reset :disabled="!Object.keys(columnWidths).length" @select="resetWidths">
+        <Columns3 />
+        {{ tr('resetWidths') }}
+      </DropdownMenuItem>
       <DropdownMenuItem data-columns-reset @select="selectedColumns = [...defaultColumns]">
         <RotateCcw />
         {{ tr('resetColumns') }}

@@ -72,11 +72,16 @@ def test_language_switch_and_custom_columns(mode, tmp_path, windows_host):
         wait("document.querySelector('.file-entry [data-column=size]')?.textContent.trim()==='1 KiB'")
         wait("document.querySelector('.file-entry [data-column=modifiedAt]')?.textContent.includes(':')")
         main.evaluate("document.querySelector('.pane-list').style.width='512px'; null")
-        assert main.evaluate("""(() => {
+        wait("""(() => {
             const list = document.querySelector('.pane-list');
             return list.scrollWidth <= list.clientWidth;
         })()""")
         main.evaluate("document.querySelector('.pane-list').style.width=''; null")
+        wait("Number(document.querySelector('[data-resize=modifiedAt]').getAttribute('aria-valuemin')) > 32")
+        main.evaluate("""document.querySelector('[data-resize=modifiedAt]')
+            .dispatchEvent(new KeyboardEvent('keydown', {key:'Home',bubbles:true})); null""")
+        wait("!!localStorage.getItem('tagfile.columnWidths.v1')")
+        zh_width = main.evaluate("document.querySelector('[data-resize=modifiedAt]').parentElement.offsetWidth")
         click(".entry-button:enabled")
         wait("!!document.querySelector('.file-entry.selected')")
         language("English")
@@ -85,6 +90,9 @@ def test_language_switch_and_custom_columns(mode, tmp_path, windows_host):
         assert main.evaluate("localStorage.getItem('tagfile.language.v1')==='en-US'")
         click("[data-view=files]")
         wait("document.querySelector('.column-labels [data-column=modifiedAt]')?.textContent.trim()==='Date modified'")
+        wait(f"document.querySelector('[data-resize=modifiedAt]').parentElement.offsetWidth > {zh_width}")
+        assert main.evaluate("""[...document.querySelectorAll('.column-heading')].every(cell =>
+            cell.clientWidth >= cell.querySelector('.column-title').scrollWidth)""")
         wait("document.querySelector('.file-entry.selected')?.textContent.includes('笔记.txt')")
         click("[data-columns]")
         click("[data-column-option=size]")
@@ -100,6 +108,7 @@ def test_language_switch_and_custom_columns(mode, tmp_path, windows_host):
         wait("document.documentElement.lang==='zh-CN'")
         click("[data-view=files]")
         wait("document.querySelector('.column-labels [data-column=createdAt]')?.textContent.trim()==='创建日期'")
+        wait(f"document.querySelector('[data-resize=modifiedAt]').parentElement.offsetWidth === {zh_width}")
         assert main.evaluate("!document.querySelector('[data-column=size]')")
         click("[data-columns]")
         click("[data-columns-reset]")
@@ -108,3 +117,62 @@ def test_language_switch_and_custom_columns(mode, tmp_path, windows_host):
         language("跟随系统")
         wait("localStorage.getItem('tagfile.language.v1')==='system'")
         wait("document.documentElement.lang===(navigator.language.startsWith('zh')?'zh-CN':'en-US')")
+
+
+@pytest.mark.parametrize("mode", ["brownfield", "isolation"])
+@pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
+def test_resize_columns_with_virtual_rows(mode, tmp_path, windows_host):
+    folder = tmp_path / "space"
+    folder.mkdir()
+    for i in range(60):
+        (folder / f"{i:02}.txt").write_text("text")
+    device = tmp_path / "device"
+    registry = WorkspaceRegistry(device)
+    store = registry.store(registry.open(folder).id)
+    store.catalog.define_field({"name": "归档资料整理及审核状态（自定义列）", "type": "text"})
+    with windows_host(create_app(device_dir=device), visible=True) as host:
+        main = host.windows["main"]
+
+        def wait(expression):
+            host.wait(lambda: main.evaluate(expression), expression)
+
+        def click(selector):
+            expr = f"document.querySelector({json.dumps(selector)})"
+            wait(f"!!{expr}")
+            main.evaluate(f"{expr}.click(); null")
+
+        wait("!!document.querySelector('.file-entry [data-column=size]')")
+        main.evaluate("""(() => {
+            const handle = document.querySelector('[data-resize=size]');
+            const dispatch = (type, x) => handle.dispatchEvent(new PointerEvent(type, {
+                pointerId: 1, isPrimary: true, clientX: x, bubbles: true
+            }));
+            dispatch('pointerdown', 100);
+            dispatch('pointermove', 164);
+            dispatch('pointerup', 164);
+        })()""")
+        wait("JSON.parse(localStorage.getItem('tagfile.columnWidths.v1'))?.size === 140")
+        wait("[...document.querySelectorAll('[data-column=size]')].every(c=>c.offsetWidth===140)")
+        main.evaluate("document.querySelector('.entries').scrollTop = 5000; null")
+        wait("""!!document.querySelector('[data-entry-path="59.txt"]')""")
+        assert main.evaluate("""(() => {
+            const row = document.querySelector('.file-entry [data-column=size]').getBoundingClientRect();
+            const header = document.querySelector('.column-heading[data-column=size]').getBoundingClientRect();
+            return row.width === 140 && header.x === row.x;
+        })()""")
+        main.evaluate("""document.querySelector('[data-resize=size]')
+            .dispatchEvent(new MouseEvent('dblclick', {bubbles:true})); null""")
+        wait("document.querySelector('[data-column=size]').offsetWidth===76")
+        click("[data-columns]")
+        click('[data-column-option^="field:"]')
+        wait("""[...document.querySelectorAll('.column-heading[data-column^="field:"]')].some(c=>
+            c.offsetWidth > 150 && c.offsetWidth >= c.querySelector('.column-title').scrollWidth)""")
+        main.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape',bubbles:true})); null")
+        wait("!document.querySelector('[data-widths-reset]')")
+        main.evaluate("""document.querySelector('[data-resize=name]')
+            .dispatchEvent(new KeyboardEvent('keydown', {key:'Home', bubbles:true})); null""")
+        wait("JSON.parse(localStorage.getItem('tagfile.columnWidths.v1')).name===56")
+        click("[data-columns]")
+        click("[data-widths-reset]")
+        wait("document.querySelector('[data-column=name]').offsetWidth>=112")
+        assert main.evaluate("""!!document.querySelector('.column-heading[data-column^="field:"]')""")

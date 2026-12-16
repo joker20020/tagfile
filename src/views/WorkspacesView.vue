@@ -31,7 +31,9 @@ const emit = defineEmits<{
     <EmptyState v-if="!workspaces.length" :description="tr('noRegisteredWorkspaces')" />
     <ul v-else class="workspace-settings-list">
       <li v-for="workspace in workspaces" :key="workspace.id" class="workspace-settings-row">
-        <HardDrive class="size-5 text-primary" />
+        <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-primary">
+          <HardDrive class="size-5" />
+        </span>
         <div class="workspace-settings-info">
           <div class="workspace-settings-name">
             <strong :title="workspace.name">{{ workspace.name }}</strong>
@@ -86,11 +88,17 @@ const emit = defineEmits<{
   list-style: none;
   margin: 12px 0 0;
   padding: 0;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 
 .workspace-settings-row {
+  padding: 14px 18px;
+}
+
+.workspace-settings-row + .workspace-settings-row {
   border-top: 1px solid var(--border);
-  padding: 12px 0;
 }
 
 .workspace-settings-info {
@@ -118,5 +126,6 @@ const emit = defineEmits<{
 .workspace-settings-actions {
   display: flex;
   flex: 0 0 auto;
+  margin-inline-start: auto;
 }
 </style>

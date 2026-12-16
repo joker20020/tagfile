@@ -181,6 +181,10 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path, wi
             pytest.fail(f"Horizontal overflow after resize: {main.evaluate(dimensions)}")
         click('[data-view="workspaces"]')
         host.wait(lambda: visible('.workspace-settings-row'), "registered workspace displayed")
+        assert main.evaluate("""(() => {
+            const row = document.querySelector('.workspace-settings-row');
+            return row.querySelector('svg').getBoundingClientRect().left - row.getBoundingClientRect().left >= 16;
+        })()""")
         click('[aria-label="从列表移除 资料"]')
         host.wait(lambda: visible('.confirmation'), "remove workspace confirmation")
         click('[data-confirm]')

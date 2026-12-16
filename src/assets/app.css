@@ -656,7 +656,8 @@
 .pane-grid > div {
   display: contents;
 }
-[data-column='type'] {
+.file-entry [data-column='type'],
+[data-column='type'] .column-title {
   padding-inline-start: 6px;
 }
 [data-column='size'] {
@@ -682,6 +683,42 @@
   position: sticky;
   top: 0;
   z-index: 1;
+  user-select: none;
+}
+.column-heading {
+  position: relative;
+  min-width: 0;
+}
+.column-title {
+  display: block;
+  width: max-content;
+  white-space: pre;
+  padding-inline-end: 6px;
+}
+[data-column='size'] .column-title {
+  margin-inline-start: auto;
+}
+.column-handle {
+  position: absolute;
+  inset-block: -5px;
+  right: -8px;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  z-index: 1;
+}
+.column-handle::before {
+  content: '';
+  width: 1px;
+  height: 50%;
+  background: var(--input);
+}
+.column-handle:is(:hover, :focus-visible, [data-active='true'])::before {
+  width: 2px;
+  height: 100%;
+  background: var(--primary);
 }
 .file-entry {
   user-select: none;
@@ -1027,15 +1064,6 @@
 }
 .tool-view [data-slot='card-header'] {
   font-size: 15px;
-}
-.tool-view .workspace-settings-list {
-  padding: 0 18px;
-  background: var(--background);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-.workspace-settings-list .workspace-settings-row:first-child {
-  border-top: 0;
 }
 .job-line {
   display: grid;
