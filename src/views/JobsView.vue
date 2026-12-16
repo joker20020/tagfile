@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t as tr, locale } from '@/i18n'
+
 import SectionPanel from '@/components/desktop/SectionPanel.vue'
 import Choice from '@/components/desktop/Choice.vue'
 import SearchField from '@/components/desktop/SearchField.vue'
@@ -41,19 +43,56 @@ const polling = ref(false)
 const action = ref<{ id: string; type: 'cancel' | 'delete' } | null>(null)
 const refreshError = ref('')
 const statuses: Record<string, string> = {
-  queued: '排队中',
-  running: '进行中',
-  completed: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-  interrupted: '已中断',
+  get queued() {
+    return tr('queued')
+  },
+  get running() {
+    return tr('running')
+  },
+  get completed() {
+    return tr('completed')
+  },
+  get failed() {
+    return tr('taskFailed')
+  },
+  get cancelled() {
+    return tr('canceled')
+  },
+  get interrupted() {
+    return tr('interrupted')
+  },
 }
 const kinds = {
-  scan: { label: '目录扫描', icon: Search },
-  copy: { label: '复制', icon: CopyDocument },
-  materialize: { label: '外部条目迁入', icon: Box },
-  sync: { label: '设备同步', icon: Connection },
-  'ai.analyze': { label: 'AI 分析', icon: MagicStick },
+  scan: {
+    get label() {
+      return tr('folderScan')
+    },
+    icon: Search,
+  },
+  copy: {
+    get label() {
+      return tr('copy')
+    },
+    icon: CopyDocument,
+  },
+  materialize: {
+    get label() {
+      return tr('externalImport')
+    },
+    icon: Box,
+  },
+  sync: {
+    get label() {
+      return tr('devices')
+    },
+    icon: Connection,
+  },
+  'ai.analyze': {
+    get label() {
+      return tr('aiAnalysis')
+    },
+    icon: MagicStick,
+  },
 }
 const statusTypes: Record<string, 'primary' | 'success' | 'danger' | 'warning' | 'info'> = {
   running: 'primary',
@@ -61,7 +100,7 @@ const statusTypes: Record<string, 'primary' | 'success' | 'danger' | 'warning' |
   failed: 'danger',
   interrupted: 'warning',
 }
-const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const dateTime = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }))
 const active = (job: Job) => job.status === 'queued' || job.status === 'running'
 const deletable = (job: Job) => ['completed', 'failed', 'cancelled', 'interrupted'].includes(job.status)
 const kindLabel = (kind: string) => kinds[kind as keyof typeof kinds]?.label ?? kind
@@ -88,7 +127,7 @@ const visible = computed(() => {
           job.kind,
           statuses[job.status] ?? job.status,
           job.error ?? '',
-          dateTime.format(job.created * 1000),
+          dateTime.value.format(job.created * 1000),
         ]
           .join(' ')
           .toLowerCase()
@@ -97,9 +136,9 @@ const visible = computed(() => {
   })
 })
 const emptyText = computed(() => {
-  if (!props.workspaceId) return '尚未打开工作空间'
-  if (refreshError.value) return '无法载入后台任务'
-  return list.value.length ? '没有符合筛选条件的任务' : '暂无后台任务'
+  if (!props.workspaceId) return tr('noOpenWorkspace')
+  if (refreshError.value) return tr('cannotLoadTasks')
+  return list.value.length ? tr('noMatchingTasks') : tr('noTasksYet')
 })
 let timer: ReturnType<typeof setInterval> | undefined
 let generation = 0
@@ -125,7 +164,7 @@ async function refresh() {
     }
   } catch {
     if (version === generation && revision === recordRevision && !refreshError.value) {
-      refreshError.value = '任务列表暂不可用。'
+      refreshError.value = tr('tasksUnavailable')
       notify('error', refreshError.value)
     }
   } finally {
@@ -144,7 +183,7 @@ async function cancel(id: string) {
     await workspaceCommand(props.workspaceId, 'jobs.cancel', { jobId: id })
     if (version === generation) await refresh()
   } catch {
-    if (version === generation) notify('error', '未能取消任务，请重试。')
+    if (version === generation) notify('error', tr('couldNotCancelTaskTryAgain'))
   } finally {
     if (version === generation) action.value = null
   }
@@ -160,12 +199,12 @@ async function deleteRecord(id: string) {
     if (version !== generation) return
     if (deleted) {
       list.value = list.value.filter((job) => job.id !== id)
-      notify('success', '已删除任务记录。')
+      notify('success', tr('taskRecordDeleted'))
     } else {
-      notify('info', '任务记录已变更，请刷新后重试。')
+      notify('info', tr('recordChangedRefreshAndTryAgain'))
     }
   } catch {
-    if (version === generation) notify('error', '未能删除任务记录，请重试。')
+    if (version === generation) notify('error', tr('couldNotDeleteRecordTryAgain'))
   } finally {
     if (version === generation) {
       action.value = null
@@ -201,7 +240,7 @@ onUnmounted(() => {
     <SectionPanel class="jobs-card">
       <template #header>
         <div class="jobs-heading">
-          <h1 id="job-heading">后台任务</h1>
+          <h1 id="job-heading">{{ tr('tasks') }}</h1>
           <Button
             type="button"
             size="sm"
@@ -211,37 +250,37 @@ onUnmounted(() => {
             @click="refresh"
           >
             <Refresh />
-            刷新
+            {{ tr('refresh') }}
           </Button>
         </div>
       </template>
-      <div class="jobs-filters" role="group" aria-label="筛选后台任务">
+      <div class="jobs-filters" role="group" :aria-label="tr('filterTasks')">
         <SearchField
           v-model="search"
           class="jobs-search"
-          placeholder="搜索任务、编号或错误"
-          aria-label="搜索任务"
+          :placeholder="tr('searchTaskIdOrError')"
+          :aria-label="tr('searchTasks')"
         />
-        <Choice v-model="statusFilter" aria-label="任务状态筛选">
-          <SelectItem value="all">全部状态</SelectItem>
-          <SelectItem value="active">活跃任务</SelectItem>
-          <SelectItem value="finished">已结束</SelectItem>
+        <Choice v-model="statusFilter" :aria-label="tr('filterByStatus')">
+          <SelectItem value="all">{{ tr('allStatuses') }}</SelectItem>
+          <SelectItem value="active">{{ tr('activeTasks') }}</SelectItem>
+          <SelectItem value="finished">{{ tr('finished') }}</SelectItem>
           <SelectItem v-for="(label, value) in statuses" :key="value" :value="value">{{ label }}</SelectItem>
         </Choice>
-        <Choice v-model="kindFilter" aria-label="任务类型筛选">
-          <SelectItem value="all">全部类型</SelectItem>
+        <Choice v-model="kindFilter" :aria-label="tr('filterByType')">
+          <SelectItem value="all">{{ tr('allTypes') }}</SelectItem>
           <SelectItem v-for="kind in jobKinds" :key="kind" :value="kind">{{ kindLabel(kind) }}</SelectItem>
         </Choice>
       </div>
       <p v-if="list.length === 100 || visible.length !== list.length" class="jobs-count">
         <span class="text-muted-foreground text-xs">
-          显示 {{ visible.length }} 条
-          <span v-if="list.length === 100">· 最近 100 条记录</span>
+          {{ tr('showing', { count: visible.length }) }}
+          <span v-if="list.length === 100">{{ tr('lastRecords') }}</span>
         </span>
       </p>
       <Skeleton class="h-24 w-full" v-if="loading && workspaceId" />
       <EmptyState v-else-if="!visible.length" :description="emptyText" />
-      <ul v-else aria-label="后台任务列表" class="divide-y">
+      <ul v-else :aria-label="tr('taskList')" class="divide-y">
         <li v-for="row in visible" :key="row.id" class="job-line">
           <div>
             <div class="jobs-kind">
@@ -262,7 +301,7 @@ onUnmounted(() => {
               v-if="row.total > 0 || row.status === 'running'"
               :model-value="progress(row as Job)"
               :data-pending="row.total === 0"
-              :aria-label="kindLabel(row.kind) + '进度'"
+              :aria-label="kindLabel(row.kind) + tr('progress')"
             />
             <span class="text-muted-foreground" v-else>—</span>
             <small v-if="row.total > 0">{{ progress(row) }}%</small>
@@ -283,7 +322,7 @@ onUnmounted(() => {
               :disabled="action !== null"
               @click="cancel(row.id)"
             >
-              取消
+              {{ tr('cancel') }}
             </Button>
             <Button
               class="text-destructive px-1.5 h-7"
@@ -293,15 +332,20 @@ onUnmounted(() => {
               v-else-if="deletable(row)"
               :loading="action?.type === 'delete' && action.id === row.id"
               :disabled="action !== null"
-              :aria-label="'删除' + kindLabel(row.kind) + '记录'"
+              :aria-label="tr('deleteTaskRecord', { kind: kindLabel(row.kind) })"
               @click="
-                confirmAction('相关文件会保留。', '删除这条任务记录？', '删除', '保留').then(
+                confirmAction(
+                  tr('relatedFilesWillBeKept'),
+                  tr('deleteThisTaskRecord'),
+                  tr('delete'),
+                  tr('keep'),
+                ).then(
                   () => deleteRecord(row.id),
                   () => {},
                 )
               "
             >
-              删除
+              {{ tr('delete') }}
             </Button>
           </div>
         </li>

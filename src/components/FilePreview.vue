@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import SectionPanel from '@/components/desktop/SectionPanel.vue'
 import Notice from '@/components/desktop/Notice.vue'
 import { Progress } from '@/components/ui/progress'
@@ -89,7 +90,7 @@ watch(
       mediaUrl.value = objectUrl
     } catch {
       if (signal.aborted) return
-      error.value = '无法读取文件预览。请确认文件仍可访问，或使用系统应用打开。'
+      error.value = tr('cannotLoadPreviewCheckAccessOr')
       loading.value = false
       controller.abort()
     } finally {
@@ -101,7 +102,7 @@ watch(
 
 function mediaFailed(event: Event) {
   if (!mediaUrl.value || (event.target as HTMLMediaElement | HTMLImageElement).src !== mediaUrl.value) return
-  error.value = '当前环境无法播放或显示此文件，可使用系统应用打开。'
+  error.value = tr('cannotDisplayOrPlayThisFile')
 }
 </script>
 
@@ -109,35 +110,37 @@ function mediaFailed(event: Event) {
   <SectionPanel
     class="file-preview"
     :class="{ 'file-preview-compact': compact }"
-    heading="文件预览"
+    :heading="tr('filePreview')"
     data-file-preview
   >
-    <div v-if="offline" class="file-preview-message">文件当前不可用。连接文件所在位置后可预览。</div>
+    <div v-if="offline" class="file-preview-message">{{ tr('fileUnavailableReconnectItsLocationTo') }}</div>
     <div v-else-if="loading" class="file-preview-message" role="status">
-      正在读取预览…
+      {{ tr('loadingFilePreview') }}
       <Progress v-if="progress !== undefined" :model-value="progress" />
     </div>
     <Notice v-else-if="error" :title="error" tone="warning" />
     <template v-else-if="preview">
-      <div v-if="preview.kind === 'unsupported'" class="file-preview-message">此文件格式暂不支持预览。</div>
+      <div v-if="preview.kind === 'unsupported'" class="file-preview-message">
+        {{ tr('previewUnavailableForThisFileFormat') }}
+      </div>
       <div
         v-else-if="preview.kind === 'empty' || ('html' in preview && !preview.html)"
         class="file-preview-message"
       >
-        文件为空。
+        {{ tr('fileIsEmpty') }}
       </div>
       <div v-else-if="preview.kind === 'tooLarge'" class="file-preview-message">
-        文件超过 {{ preview.limit / 1048576 }} MiB 的预览上限，可使用系统应用打开。
+        {{ tr('fileExceedsTheMibPreviewLimit', { limit: preview.limit / 1048576 }) }}
       </div>
       <template v-else-if="preview.kind === 'markdown' || preview.kind === 'text'">
         <div class="markdown-preview" v-html="preview.html" />
-        <p v-if="preview.truncated" class="file-preview-message">文本过长，仅显示文件开头。</p>
+        <p v-if="preview.truncated" class="file-preview-message">{{ tr('onlyTheBeginningOfThisLong') }}</p>
       </template>
       <img
         v-else-if="preview.kind === 'image' && mediaUrl"
         class="file-preview-image"
         :src="mediaUrl"
-        :alt="name ?? '图片预览'"
+        :alt="name ?? tr('imagePreview')"
         @error="mediaFailed"
       />
       <video
@@ -145,7 +148,7 @@ function mediaFailed(event: Event) {
         ref="player"
         class="file-preview-video"
         :src="mediaUrl"
-        :aria-label="name ?? '视频预览'"
+        :aria-label="name ?? tr('videoPreview')"
         controls
         playsinline
         preload="metadata"
@@ -156,7 +159,7 @@ function mediaFailed(event: Event) {
         ref="player"
         class="file-preview-audio"
         :src="mediaUrl"
-        :aria-label="name ?? '音频预览'"
+        :aria-label="name ?? tr('audioPreview')"
         controls
         preload="metadata"
         @error="mediaFailed"

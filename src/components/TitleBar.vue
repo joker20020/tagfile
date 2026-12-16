@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { Button } from '@/components/ui/button'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { PanelLeft, X as Close, Copy as CopyDocument, Square as FullScreen, Minus } from '@lucide/vue'
@@ -29,7 +30,7 @@ async function control(action: () => Promise<void>) {
   try {
     await action()
   } catch {
-    notify('error', '窗口操作失败，请重试。')
+    notify('error', tr('windowActionFailedTryAgain'))
   }
 }
 
@@ -91,7 +92,7 @@ onUnmounted(() => {
       class="sidebar-toggle"
       size="icon-sm"
       variant="ghost"
-      :aria-label="collapsed ? '展开导航' : '收起导航'"
+      :aria-label="collapsed ? tr('expandNavigation') : tr('collapseNavigation')"
       :aria-expanded="!collapsed"
       aria-controls="main-navigation"
       @click="$emit('toggle')"
@@ -99,15 +100,22 @@ onUnmounted(() => {
       <PanelLeft />
     </Button>
     <slot />
-    <Button type="button" size="icon-sm" variant="ghost" aria-label="最小化" title="最小化" @click="minimize">
+    <Button
+      type="button"
+      size="icon-sm"
+      variant="ghost"
+      :aria-label="tr('minimize')"
+      :title="tr('minimize')"
+      @click="minimize"
+    >
       <Minus />
     </Button>
     <Button
       type="button"
       size="icon-sm"
       variant="ghost"
-      :aria-label="maximized ? '还原' : '最大化'"
-      :title="maximized ? '还原' : '最大化'"
+      :aria-label="maximized ? tr('restore') : tr('maximize')"
+      :title="maximized ? tr('restore') : tr('maximize')"
       @click="toggle"
     >
       <component :is="maximized ? CopyDocument : FullScreen" />
@@ -117,8 +125,8 @@ onUnmounted(() => {
       size="icon-sm"
       variant="ghost"
       class="close"
-      aria-label="关闭窗口"
-      :title="trayEnabled ? '收起到托盘' : '关闭窗口'"
+      :aria-label="tr('closeWindow')"
+      :title="trayEnabled ? tr('hideToTray') : tr('closeWindow')"
       @click="control(() => current.close())"
     >
       <Close />

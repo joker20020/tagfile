@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { t as tr, language, setLanguage } from '@/i18n'
+
+import Choice from '@/components/desktop/Choice.vue'
+import { SelectItem } from '@/components/ui/select'
 import SectionPanel from '@/components/desktop/SectionPanel.vue'
 import Notice from '@/components/desktop/Notice.vue'
 import { Button } from '@/components/ui/button'
@@ -25,11 +29,55 @@ import { type ThemePreference } from '../types/preferences'
 
 defineProps<{ theme: ThemePreference }>()
 const design = defineModel<Appearance>('appearance', { required: true })
+const presetNames = {
+  get mint() {
+    return tr('mint')
+  },
+  get iris() {
+    return tr('iris')
+  },
+  get paper() {
+    return tr('warmPaper')
+  },
+  get ocean() {
+    return tr('ocean')
+  },
+  get ink() {
+    return tr('graphite')
+  },
+  get custom() {
+    return tr('custom')
+  },
+}
 const sections = [
-  { id: 'appearance', label: '外观', icon: Palette },
-  { id: 'behavior', label: '窗口行为', icon: AppWindow },
-  { id: 'updates', label: '应用更新', icon: Download },
-  { id: 'bindings', label: '快捷键', icon: Keyboard },
+  {
+    id: 'appearance',
+    get label() {
+      return tr('appearance')
+    },
+    icon: Palette,
+  },
+  {
+    id: 'behavior',
+    get label() {
+      return tr('windowBehavior')
+    },
+    icon: AppWindow,
+  },
+  {
+    id: 'updates',
+    get label() {
+      return tr('appUpdates')
+    },
+    icon: Download,
+  },
+  {
+    id: 'bindings',
+    get label() {
+      return tr('shortcuts')
+    },
+    icon: Keyboard,
+  },
 ]
 const colors = computed(() =>
   design.value.preset === 'custom' ? design.value.custom : presets[design.value.preset],
@@ -49,15 +97,33 @@ const shortcuts = defineModel<Bindings>('shortcuts', { required: true })
 const emit = defineEmits<{ theme: [preference: ThemePreference] }>()
 
 const themes = [
-  { value: 'system', label: '跟随系统', icon: Monitor },
-  { value: 'light', label: '浅色', icon: Sunny },
-  { value: 'dark', label: '深色', icon: Moon },
+  {
+    value: 'system',
+    get label() {
+      return tr('system')
+    },
+    icon: Monitor,
+  },
+  {
+    value: 'light',
+    get label() {
+      return tr('light')
+    },
+    icon: Sunny,
+  },
+  {
+    value: 'dark',
+    get label() {
+      return tr('dark')
+    },
+    icon: Moon,
+  },
 ] as const
 </script>
 <template>
-  <section class="settings-page" aria-label="应用设置">
-    <nav class="settings-index" aria-label="设置分区">
-      <h1>设置</h1>
+  <section class="settings-page" :aria-label="tr('appSettings')">
+    <nav class="settings-index" :aria-label="tr('settingsSections')">
+      <h1>{{ tr('settings') }}</h1>
       <Button v-for="item in sections" :key="item.id" variant="ghost" class="justify-start" @click="jump(item.id)">
         <component :is="item.icon" />
         {{ item.label }}
@@ -67,7 +133,7 @@ const themes = [
       <SectionPanel id="appearance">
         <template #header>
           <div class="settings-row">
-            <h2>外观</h2>
+            <h2>{{ tr('appearance') }}</h2>
             <Button
               variant="ghost"
               size="sm"
@@ -77,13 +143,27 @@ const themes = [
               "
             >
               <RotateCcw />
-              恢复默认
+              {{ tr('resetToDefaults') }}
             </Button>
           </div>
         </template>
+        <div class="settings-row mb-4">
+          <strong>{{ tr('language') }}</strong>
+          <Choice
+            class="max-w-48"
+            :aria-label="tr('language')"
+            :model-value="language"
+            @update:model-value="setLanguage"
+            data-language
+          >
+            <SelectItem value="system">{{ tr('system') }}</SelectItem>
+            <SelectItem value="zh-CN" lang="zh-CN">简体中文</SelectItem>
+            <SelectItem value="en-US" lang="en-US">English</SelectItem>
+          </Choice>
+        </div>
         <div class="settings-row">
-          <strong>颜色模式</strong>
-          <div class="segments" role="radiogroup" aria-label="颜色主题">
+          <strong>{{ tr('colorMode') }}</strong>
+          <div class="segments" role="radiogroup" :aria-label="tr('colorTheme')">
             <label v-for="item in themes" :key="item.value" :class="{ selected: theme === item.value }">
               <input
                 class="sr-only"
@@ -98,10 +178,10 @@ const themes = [
             </label>
           </div>
         </div>
-        <div class="mt-5 mb-2 font-semibold">主题配色</div>
+        <div class="mt-5 mb-2 font-semibold">{{ tr('themePalette') }}</div>
         <div class="grid grid-cols-[repeat(auto-fit,minmax(80px,1fr))] gap-2">
           <button
-            v-for="(palette, name) in { ...presets, custom: { ...design.custom, name: '自定义' } }"
+            v-for="(palette, name) in { ...presets, custom: design.custom }"
             :key="name"
             :data-preset="name"
             :aria-pressed="design.preset === name"
@@ -114,24 +194,34 @@ const themes = [
               <em></em>
             </span>
             <span class="flex items-center justify-center gap-1">
-              {{ palette.name }}
+              {{ presetNames[name] }}
               <Check v-if="design.preset === name" class="size-3" />
             </span>
           </button>
         </div>
         <div class="settings-row mt-5">
           <label>
-            强调色
-            <input aria-label="强调色" type="color" :value="colors.accent" @input="updateColor('accent', $event)" />
-          </label>
-          <label>
-            背景色调
-            <input aria-label="背景色调" type="color" :value="colors.tint" @input="updateColor('tint', $event)" />
-          </label>
-          <label>
-            圆角 {{ design.radius }} px
+            {{ tr('accentColor') }}
             <input
-              aria-label="圆角"
+              :aria-label="tr('accentColor')"
+              type="color"
+              :value="colors.accent"
+              @input="updateColor('accent', $event)"
+            />
+          </label>
+          <label>
+            {{ tr('backgroundTint') }}
+            <input
+              :aria-label="tr('backgroundTint')"
+              type="color"
+              :value="colors.tint"
+              @input="updateColor('tint', $event)"
+            />
+          </label>
+          <label>
+            {{ tr('radiusPx', { radius: design.radius }) }}
+            <input
+              :aria-label="tr('cornerRadius')"
               class="w-24"
               type="range"
               min="0"
@@ -142,32 +232,32 @@ const themes = [
           </label>
         </div>
         <p class="mt-3 text-xs text-muted-foreground">
-          修改颜色会保存为自定义主题。明暗模式会自动调整文字和背景的对比度。
+          {{ tr('changingColorsSavesACustomTheme') }}
         </p>
         <div class="settings-row pt-4 mt-4 border-t">
-          <strong>紧凑布局</strong>
+          <strong>{{ tr('compactLayout') }}</strong>
           <Switch
-            aria-label="紧凑布局"
+            :aria-label="tr('compactLayout')"
             :model-value="design.compact"
             @update:model-value="design = { ...design, compact: $event }"
           />
         </div>
       </SectionPanel>
-      <SectionPanel heading="窗口行为" id="behavior">
+      <SectionPanel :heading="tr('windowBehavior')" id="behavior">
         <div class="settings-row">
           <div class="flex-1 min-w-40">
-            <strong>关闭窗口时收起到托盘</strong>
+            <strong>{{ tr('hideToTrayOnClose') }}</strong>
             <p class="text-xs text-muted-foreground mt-1">
-              关闭后继续在后台运行，右键托盘图标可退出。最小化始终保留在任务栏。
+              {{ tr('keepTagfileRunningWhenClosedRight') }}
             </p>
           </div>
           <Button v-if="trayError" variant="outline" @click="updateTrayPreference()">
             <Refresh />
-            重试
+            {{ tr('retry') }}
           </Button>
           <Switch
             v-else
-            aria-label="关闭窗口时收起到托盘"
+            :aria-label="tr('hideToTrayOnClose')"
             :model-value="trayEnabled ?? false"
             :disabled="trayBusy || trayEnabled === undefined"
             @update:model-value="updateTrayPreference($event)"

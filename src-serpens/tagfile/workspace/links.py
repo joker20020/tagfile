@@ -4,7 +4,7 @@ from stat import S_ISDIR, S_ISREG
 from uuid import UUID, uuid4
 
 from ..platform.files import open_default, preview_text
-from .files import _identity, publish_verified, staged_copy
+from .files import _identity, list_attributes, publish_verified, staged_copy
 from .migration import describe, fingerprint
 from .records import read_json, write_json
 
@@ -108,8 +108,9 @@ class Links:
             except (OSError, ValueError):
                 skipped.append(child.name)
                 continue
+            is_directory = S_ISDIR(info.st_mode)
             items.append({"name": path.name, "path": path.relative_to(root).as_posix(),
-                          "directory": S_ISDIR(info.st_mode), "size": info.st_size})
+                          "directory": is_directory, **list_attributes(info, is_directory)})
         items.sort(key=lambda item: (not item["directory"], item["name"].casefold(), item["name"]))
         return {"name": directory.name, "entries": items, "skipped": sorted(skipped)[:256]}
 

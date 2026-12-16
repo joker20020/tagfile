@@ -122,6 +122,18 @@ def test_title_bar_and_custom_tray(tmp_path, monkeypatch, mode, enabled, tray_av
             assert not main.tray.hidden and win32.is_visible(main.hwnd)
             assert main.tray.registered == tray_available
             main.control("unminimize", None)
+            def change_language(label, expected):
+                main.evaluate("""document.querySelector('[data-language]')
+                    .dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true})); null""")
+                host.wait(lambda: main.evaluate("!!document.querySelector('[role=option]')"), "language options")
+                main.evaluate(f"""[...document.querySelectorAll('[role=option]')]
+                    .find(o=>o.textContent.trim()==='{label}').click(); null""")
+                host.wait(lambda: tray.evaluate(f"document.querySelector('.tray-menu')?.textContent.includes('{expected}')"),
+                          "tray language follows main window")
+                host.wait(lambda: main.evaluate("!document.querySelector('[role=option]')"), "language menu closed")
+
+            change_language("English", "Quit Tagfile")
+            change_language("简体中文", "退出 Tagfile")
             click(main, '[data-preset="paper"]')
             host.wait(lambda: tray.evaluate('document.documentElement.dataset.palette === "paper"'), "tray uses preset")
             main.evaluate("""(() => {

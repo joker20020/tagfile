@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import SectionPanel from '@/components/desktop/SectionPanel.vue'
 import Choice from '@/components/desktop/Choice.vue'
 import CheckField from '@/components/desktop/CheckField.vue'
@@ -103,11 +104,21 @@ const modelSections = ref<string[]>(['model'])
 const permissionSections = ref<string[]>([])
 const previewSections = ref<string[]>([])
 const statuses: Record<string, string> = {
-  pending: '待确认',
-  committed: '已采纳',
-  rejected: '已拒绝',
-  stale: '已过期',
-  undone: '已撤销',
+  get pending() {
+    return tr('pendingReview')
+  },
+  get committed() {
+    return tr('accepted')
+  },
+  get rejected() {
+    return tr('rejected')
+  },
+  get stale() {
+    return tr('expired')
+  },
+  get undone() {
+    return tr('undone')
+  },
 }
 const modelCount = computed(() => Object.values(settings.value).filter(Boolean).length)
 const scopedSuggestions = computed(() => {
@@ -133,9 +144,9 @@ const clipError = computed(() => {
     end > info.duration ||
     start >= end
   ) {
-    return '请选择有效时间段，结束时间须晚于开始时间。'
+    return tr('chooseAValidRangeWithThe')
   }
-  return end - start > info.maxClipSeconds ? `分析片段最长 ${info.maxClipSeconds} 秒。` : ''
+  return end - start > info.maxClipSeconds ? tr('clipsCanBeUpToSeconds', { seconds: info.maxClipSeconds }) : ''
 })
 const selectedClip = computed<Clip | null>(() =>
   videoInfo.value && !clipError.value && clipStart.value != null && clipEnd.value != null
@@ -164,7 +175,7 @@ async function run(work: () => Promise<void>) {
   try {
     await work()
   } catch {
-    notify('error', 'AI 操作未完成。请检查模型能力、凭据、文件状态及授权范围。')
+    notify('error', tr('aiActionFailedCheckModelCapabilities'))
   } finally {
     busy.value = false
   }
@@ -260,7 +271,7 @@ async function configure() {
     })
     showModel()
     clearPreview()
-    notify('success', '模型配置已保存。')
+    notify('success', tr('modelSettingsSaved'))
   })
 }
 
@@ -285,7 +296,7 @@ async function preview() {
     previewSections.value = result.entries.map((item) => item.entryId)
     previewToken.value = result.token ?? ''
     previewClip.value = clip
-    if (!result.entries.length) notify('info', '所选范围内没有可分析的文件。')
+    if (!result.entries.length) notify('info', tr('noSupportedFilesInTheSelected'))
   })
 }
 
@@ -303,7 +314,7 @@ async function analyze() {
       true,
     )
     clearPreview()
-    notify('success', '已加入分析任务，完成后可刷新建议列表。')
+    notify('success', tr('analysisQueuedRefreshSuggestionsWhenIt'))
   })
 }
 
@@ -333,7 +344,7 @@ async function savePermission() {
     )
     clearPreview()
     if (props.canBindExternal) await probeVideo()
-    notify('success', '空间授权已保存。')
+    notify('success', tr('workspacePermissionsSaved'))
   })
 }
 
@@ -380,59 +391,66 @@ watch(
 </script>
 
 <template>
-  <section class="ai-view" aria-label="AI 文件理解" :aria-busy="busy">
+  <section class="ai-view" :aria-label="tr('aiFileAnalysis')" :aria-busy="busy">
     <div v-if="!contextual" class="ai-heading">
       <span class="glyph text-primary large" aria-hidden="true"><MagicStick /></span>
       <div>
-        <h2>AI 模型与建议</h2>
+        <h2>{{ tr('aiModelsAndSuggestions') }}</h2>
       </div>
     </div>
 
     <SectionPanel class="ai-model">
       <Accordion type="multiple" v-model="modelSections">
-        <Disclosure value="model" title="模型配置">
+        <Disclosure value="model" :title="tr('modelSettings')">
           <template #title>
             <span class="collapse-title">
               <span class="glyph" aria-hidden="true"><Setting /></span>
-              模型配置
+              {{ tr('modelSettings') }}
               <Badge variant="secondary" :data-tone="modelCount ? 'success' : 'info'">
-                {{ modelCount ? '已配置 ' + modelCount + ' 种' : '未配置' }}
+                {{ modelCount ? tr('configured', { modelCount }) : tr('notConfigured') }}
               </Badge>
             </span>
           </template>
           <form class="ai-config-form" @submit.prevent="configure">
             <div class="field">
-              <span class="field-label">模型用途</span>
+              <span class="field-label">{{ tr('modelType') }}</span>
               <div class="field-control">
-                <Choice aria-label="模型用途" v-model="role" :disabled="busy">
-                  <SelectItem value="text">文本</SelectItem>
-                  <SelectItem value="vision">多模态</SelectItem>
+                <Choice :aria-label="tr('modelType')" v-model="role" :disabled="busy">
+                  <SelectItem value="text">{{ tr('text') }}</SelectItem>
+                  <SelectItem value="vision">{{ tr('multimodal') }}</SelectItem>
                 </Choice>
               </div>
             </div>
             <div class="field">
-              <span class="field-label">模型名称</span>
-              <div class="field-control"><Input aria-label="模型名称" v-model="model" required /></div>
+              <span class="field-label">{{ tr('modelName') }}</span>
+              <div class="field-control"><Input :aria-label="tr('modelName')" v-model="model" required /></div>
             </div>
             <div class="field ai-span">
-              <span class="field-label">API 端点</span>
+              <span class="field-label">{{ tr('apiEndpoint') }}</span>
               <div class="field-control">
-                <Input aria-label="API 端点" v-model="endpoint" type="url" required placeholder="http://127.0.0.1:8000/v1" />
+                <Input
+                  :aria-label="tr('apiEndpoint')"
+                  v-model="endpoint"
+                  type="url"
+                  required
+                  placeholder="http://127.0.0.1:8000/v1"
+                />
               </div>
             </div>
             <div class="field ai-span">
-              <span class="field-label">密钥</span>
+              <span class="field-label">{{ tr('apiKey') }}</span>
               <div class="field-control">
-                <Input aria-label="密钥"
+                <Input
+                  :aria-label="tr('apiKey')"
                   v-model="apiKey"
                   type="password"
                   autocomplete="off"
-                  :placeholder="settings[role]?.hasKey ? '已保存' : ''"
+                  :placeholder="settings[role]?.hasKey ? tr('saved') : ''"
                 />
               </div>
             </div>
             <div class="flex items-center flex-wrap gap-2 ai-span">
-              <Button type="submit" size="sm" variant="default" :disabled="busy">保存配置</Button>
+              <Button type="submit" size="sm" variant="default" :disabled="busy">{{ tr('saveSettings') }}</Button>
               <Button
                 type="button"
                 size="sm"
@@ -443,17 +461,17 @@ watch(
                     const capabilities = await call<Record<string, boolean>>('test', { role })
                     notify(
                       'info',
-                      '模型能力：' +
+                      tr('capabilities') +
                         Object.entries(capabilities)
                           .filter(([, value]) => value)
                           .map(([key]) => key)
-                          .join('、'),
+                          .join(tr('listSeparator')),
                     )
                   })
                 "
               >
                 <Connection />
-                测试连接
+                {{ tr('testConnection') }}
               </Button>
             </div>
           </form>
@@ -462,34 +480,41 @@ watch(
     </SectionPanel>
 
     <template v-if="workspaceId">
-      <SectionPanel v-if="contextual" aria-label="分析范围">
+      <SectionPanel v-if="contextual" :aria-label="tr('analysisScope')">
         <template #header>
           <div class="ai-card-heading analysis-heading">
             <span class="glyph" aria-hidden="true">
               <component :is="videoInfo ? VideoCamera : entryIds.length ? Document : FolderOpened" />
             </span>
             <div>
-              <h3>分析范围</h3>
+              <h3>{{ tr('analysisScope') }}</h3>
               <span class="text-muted-foreground analysis-target" :title="targetLabel">
-                {{ targetLabel || '当前工作空间' }}
+                {{ targetLabel || tr('currentWorkspace') }}
               </span>
             </div>
             <Button type="button" size="sm" variant="default" :disabled="!canPreview" @click="preview">
               <View />
-              {{ videoInfo ? '预览视频帧' : '预览分析输入' }}
+              {{ videoInfo ? tr('previewFrames') : tr('previewInput') }}
             </Button>
           </div>
         </template>
-        <span class="text-muted-foreground" v-if="videoProbeBusy" role="status">正在检查文件…</span>
+        <span class="text-muted-foreground" v-if="videoProbeBusy" role="status">{{ tr('checkingFiles') }}</span>
         <div class="flex items-center flex-wrap gap-2" v-else-if="videoProbeError">
-          <span class="text-destructive" role="status">无法读取文件的视频信息。</span>
-          <Button type="button" size="sm" variant="outline" :disabled="busy" @click="probeVideo">重试</Button>
+          <span class="text-destructive" role="status">{{ tr('couldNotReadVideoInformation') }}</span>
+          <Button type="button" size="sm" variant="outline" :disabled="busy" @click="probeVideo">
+            {{ tr('retry') }}
+          </Button>
         </div>
-        <section v-else-if="videoInfo" class="video-range" aria-label="视频片段">
+        <section v-else-if="videoInfo" class="video-range" :aria-label="tr('videoClip')">
           <div class="video-range-heading">
-            <strong>视频片段</strong>
+            <strong>{{ tr('videoClip') }}</strong>
             <span class="text-muted-foreground">
-              总时长 {{ formatTime(videoInfo.duration) }} · 最多预览 {{ videoInfo.maxFrames }} 帧
+              {{
+                tr('durationPreviewUpToFrames', {
+                  time: formatTime(videoInfo.duration),
+                  maxFrames: videoInfo.maxFrames,
+                })
+              }}
             </span>
           </div>
           <Slider
@@ -497,13 +522,13 @@ watch(
             :max="videoInfo.duration"
             :step="0.1"
             :disabled="busy"
-            :labels="['片段起点', '片段终点']"
+            :labels="[tr('clipStart'), tr('clipEnd')]"
             :format="formatTime"
             @update:model-value="(value) => value && setSliderRange(value)"
           />
           <form class="video-clock" @submit.prevent="preview">
             <div class="field">
-              <span class="field-label">开始（秒）</span>
+              <span class="field-label">{{ tr('startS') }}</span>
               <div class="field-control">
                 <Input
                   type="number"
@@ -513,12 +538,12 @@ watch(
                   :max="videoInfo.duration"
                   :step="0.1"
                   :disabled="busy"
-                  aria-label="视频开始秒数"
+                  :aria-label="tr('videoStartInSeconds')"
                 />
               </div>
             </div>
             <div class="field">
-              <span class="field-label">结束（秒）</span>
+              <span class="field-label">{{ tr('endS') }}</span>
               <div class="field-control">
                 <Input
                   type="number"
@@ -528,21 +553,23 @@ watch(
                   :max="videoInfo.duration"
                   :step="0.1"
                   :disabled="busy"
-                  aria-label="视频结束秒数"
+                  :aria-label="tr('videoEndInSeconds')"
                 />
               </div>
             </div>
           </form>
           <span class="text-destructive" v-if="clipError" role="status">{{ clipError }}</span>
-          <span class="text-muted-foreground" v-else>最长可选 {{ videoInfo.maxClipSeconds }} 秒。</span>
-          <Notice v-if="!settings.vision" tone="info" title="请先配置支持图像输入的多模态模型。" />
+          <span class="text-muted-foreground" v-else>
+            {{ tr('selectUpToSeconds', { seconds: videoInfo.maxClipSeconds }) }}
+          </span>
+          <Notice v-if="!settings.vision" tone="info" :title="tr('setUpAMultimodalModelThat')" />
         </section>
         <Accordion type="multiple" v-if="directoryId !== null" v-model="permissionSections">
-          <Disclosure value="permission" title="目录或链接授权">
+          <Disclosure value="permission" :title="tr('folderOrLinkPermissions')">
             <template #title>
               <span class="collapse-title">
                 <span class="glyph" aria-hidden="true"><Lock /></span>
-                目录或链接授权
+                {{ tr('folderOrLinkPermissions') }}
               </span>
             </template>
             <div class="ai-stack">
@@ -550,9 +577,11 @@ watch(
                 {{ targetLabel }}
               </span>
               <div class="ai-options">
-                <CheckField v-model="background">后台分析</CheckField>
-                <CheckField v-model="autoWrite">自动填写缺失值</CheckField>
-                <CheckField v-if="canBindExternal" v-model="allowExternal">允许分析此链接的外部内容</CheckField>
+                <CheckField v-model="background">{{ tr('backgroundAnalysis') }}</CheckField>
+                <CheckField v-model="autoWrite">{{ tr('fillMissingValuesAutomatically') }}</CheckField>
+                <CheckField v-if="canBindExternal" v-model="allowExternal">
+                  {{ tr('allowAnalysisOfThisExternalLink') }}
+                </CheckField>
               </div>
               <div>
                 <Button
@@ -562,7 +591,7 @@ watch(
                   :disabled="busy || directoryId === null"
                   @click="savePermission"
                 >
-                  保存当前授权
+                  {{ tr('savePermissions') }}
                 </Button>
               </div>
             </div>
@@ -570,13 +599,13 @@ watch(
         </Accordion>
       </SectionPanel>
 
-      <SectionPanel v-if="contextual && previews.length" aria-label="将发送的文件内容">
+      <SectionPanel v-if="contextual && previews.length" :aria-label="tr('contentToSend')">
         <template #header>
           <div class="ai-card-heading">
             <span class="glyph" aria-hidden="true"><View /></span>
-            <h3>将发送的文件内容</h3>
+            <h3>{{ tr('contentToSend') }}</h3>
             <Badge variant="secondary" data-tone="info">
-              {{ previewClip ? `${frameCount} 帧` : `${previews.length} 个文件` }}
+              {{ previewClip ? tr('frames', { frameCount }) : tr('fileCount', { count: previews.length }) }}
             </Badge>
           </div>
         </template>
@@ -597,11 +626,13 @@ watch(
             <div class="ai-stack">
               <Notice v-if="item.error" :title="item.error" tone="error" />
               <span v-else-if="item.endpoint" class="text-muted-foreground preview-endpoint">
-                发送至
+                {{ tr('sendTo') }}
                 <code>{{ item.endpoint }}</code>
               </span>
               <span class="text-muted-foreground" v-if="item.coverage?.clip">
-                时间范围 {{ formatTime(item.coverage.clip.start) }}–{{ formatTime(item.coverage.clip.end) }}
+                {{ tr('timeRange') }} {{ formatTime(item.coverage.clip.start) }}–{{
+                  formatTime(item.coverage.clip.end)
+                }}
               </span>
               <pre v-for="segment in item.segments" :key="segment.segment" class="preview-segment">{{
                 segment.text
@@ -618,8 +649,8 @@ watch(
                     style="object-fit: contain"
                     :alt="
                       image.timeSeconds != null
-                        ? `视频帧 ${formatTime(image.timeSeconds)}`
-                        : '待分析图像 ' + (image.page ?? index + 1)
+                        ? tr('frameAt', { time: formatTime(image.timeSeconds) })
+                        : tr('imageToAnalyze') + ' ' + (image.page ?? index + 1)
                     "
                   />
                   <figcaption v-if="image.timeSeconds != null">
@@ -628,7 +659,7 @@ watch(
                   </figcaption>
                   <figcaption v-else>
                     {{ image.width }} × {{ image.height }}
-                    <span v-if="image.page">· 页 {{ image.page }}</span>
+                    <span v-if="image.page">{{ tr('page') }} {{ image.page }}</span>
                   </figcaption>
                 </figure>
               </div>
@@ -637,21 +668,23 @@ watch(
         </Accordion>
         <div v-if="previewToken" class="ai-approval">
           <CheckField v-model="approved">
-            {{ previewClip ? '将上述视频帧发送到所列模型' : '将上述内容发送到所列模型' }}
+            {{ previewClip ? tr('sendTheFramesAboveToThe') : tr('sendTheContentAboveToThe') }}
           </CheckField>
           <Button type="button" size="sm" variant="default" :disabled="busy || !approved" @click="analyze">
             <MagicStick />
-            开始分析
+            {{ tr('startAnalysis') }}
           </Button>
         </div>
       </SectionPanel>
 
-      <SectionPanel v-if="!contextual || entryIds.length || previewedIds.length" aria-label="分析建议">
+      <SectionPanel v-if="!contextual || entryIds.length || previewedIds.length" :aria-label="tr('suggestions')">
         <template #header>
           <div class="ai-card-heading">
             <span class="glyph" aria-hidden="true"><List /></span>
-            <h3>分析建议</h3>
-            <Badge variant="secondary" v-if="pendingCount" data-tone="success">{{ pendingCount }} 项待确认</Badge>
+            <h3>{{ tr('suggestions') }}</h3>
+            <Badge variant="secondary" v-if="pendingCount" data-tone="success">
+              {{ tr('pending', { pendingCount }) }}
+            </Badge>
             <Button
               type="button"
               size="sm"
@@ -661,22 +694,22 @@ watch(
               @click="run(refresh)"
             >
               <Refresh />
-              刷新建议
+              {{ tr('refreshSuggestions') }}
             </Button>
           </div>
         </template>
-        <EmptyState v-if="!scopedSuggestions.length" description="暂无建议" />
+        <EmptyState v-if="!scopedSuggestions.length" :description="tr('noSuggestionsYet')" />
         <ul v-else class="suggestions">
           <li v-for="suggestion in scopedSuggestions" :key="suggestion.id">
             <SectionPanel class="suggestion-card">
               <div class="ai-stack">
                 <div class="suggestion-heading">
                   <Badge variant="secondary" data-tone="info">
-                    {{ suggestion.kind === 'tag' ? '标签' : '字段' }}
+                    {{ suggestion.kind === 'tag' ? tr('tags') : tr('field') }}
                   </Badge>
                   <strong>{{ suggestion.key }}</strong>
                   <span v-if="suggestion.kind !== 'tag' || suggestion.value !== suggestion.key">
-                    {{ suggestion.value ?? '空值' }}
+                    {{ suggestion.value ?? tr('empty') }}
                   </span>
                   <Badge
                     variant="secondary"
@@ -692,13 +725,13 @@ watch(
                   <div class="flex items-center flex-wrap gap-2">
                     <span class="glyph" aria-hidden="true"><Document /></span>
                     <span class="text-muted-foreground" v-if="suggestion.evidence?.timeSeconds != null">
-                      视频帧 {{ formatTime(suggestion.evidence.timeSeconds) }}
+                      {{ tr('videoFrame') }} {{ formatTime(suggestion.evidence.timeSeconds) }}
                     </span>
                     <span class="text-muted-foreground" v-else-if="suggestion.evidence?.page != null">
-                      第 {{ suggestion.evidence.page }} 页
+                      {{ tr('evidencePage', { page: suggestion.evidence.page }) }}
                     </span>
                     <span class="text-muted-foreground" v-if="suggestion.evidence?.segment != null">
-                      第 {{ suggestion.evidence.segment }} 段
+                      {{ tr('segment', { segment: suggestion.evidence.segment }) }}
                     </span>
                     <span class="text-muted-foreground" v-if="suggestion.source?.model">
                       {{ suggestion.source.model }}
@@ -712,12 +745,16 @@ watch(
                   @submit.prevent="review(suggestion, 'accept', true)"
                 >
                   <div class="field">
-                    <div class="field-control"><Input v-model="editedValue" aria-label="修改建议值" /></div>
+                    <div class="field-control">
+                      <Input v-model="editedValue" :aria-label="tr('editSuggestedValue')" />
+                    </div>
                   </div>
                   <div class="flex items-center flex-wrap gap-2">
-                    <Button type="submit" size="sm" variant="default" :disabled="busy">采纳修改</Button>
+                    <Button type="submit" size="sm" variant="default" :disabled="busy">
+                      {{ tr('applyChange') }}
+                    </Button>
                     <Button type="button" size="sm" variant="outline" :disabled="busy" @click="editing = ''">
-                      取消
+                      {{ tr('cancel') }}
                     </Button>
                   </div>
                 </form>
@@ -730,7 +767,7 @@ watch(
                     @click="review(suggestion, 'accept')"
                   >
                     <Check />
-                    采纳
+                    {{ tr('accept') }}
                   </Button>
                   <Button
                     type="button"
@@ -743,7 +780,7 @@ watch(
                         typeof suggestion.value === 'string' ? suggestion.value : JSON.stringify(suggestion.value)
                     "
                   >
-                    编辑
+                    {{ tr('edit') }}
                   </Button>
                   <Button
                     type="button"
@@ -752,7 +789,7 @@ watch(
                     :disabled="busy"
                     @click="review(suggestion, 'reject')"
                   >
-                    拒绝
+                    {{ tr('reject') }}
                   </Button>
                 </div>
                 <div v-else-if="suggestion.status === 'committed'">
@@ -763,7 +800,7 @@ watch(
                     :disabled="busy"
                     @click="review(suggestion, 'undo')"
                   >
-                    撤销
+                    {{ tr('undo') }}
                   </Button>
                 </div>
               </div>
@@ -772,8 +809,8 @@ watch(
         </ul>
       </SectionPanel>
     </template>
-    <EmptyState v-else description="尚未选择工作空间">
-      <span class="text-muted-foreground">打开工作空间后可以分析文件。</span>
+    <EmptyState v-else :description="tr('noWorkspaceSelected')">
+      <span class="text-muted-foreground">{{ tr('openAWorkspaceToAnalyzeFiles') }}</span>
     </EmptyState>
   </section>
 </template>

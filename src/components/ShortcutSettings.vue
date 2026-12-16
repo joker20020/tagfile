@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import SectionPanel from '@/components/desktop/SectionPanel.vue'
 import Disclosure from '@/components/desktop/Disclosure.vue'
 import { Accordion } from '@/components/ui/accordion'
@@ -10,24 +11,95 @@ import {
   commands,
   conflict,
   defaults,
-  labels,
   valid,
   type Bindings,
   type Shortcut,
 } from '../services/shortcuts'
 import { notify } from '../services/notify'
 
+const labels: Bindings = {
+  get folder() {
+    return tr('openWorkspaceFolder')
+  },
+  get search() {
+    return tr('searchFiles')
+  },
+  get settings() {
+    return tr('settings')
+  },
+  get devices() {
+    return tr('devices')
+  },
+  get refresh() {
+    return tr('refreshActivePane')
+  },
+  get parent() {
+    return tr('goToParentFolder')
+  },
+  get dual() {
+    return tr('toggleDualPane')
+  },
+  get switchPane() {
+    return tr('switchPanes')
+  },
+  get catalog() {
+    return tr('tagLibrary')
+  },
+  get create() {
+    return tr('newFolder')
+  },
+  get selectAll() {
+    return tr('selectPage')
+  },
+  get copy() {
+    return tr('copy')
+  },
+  get cut() {
+    return tr('cut')
+  },
+  get paste() {
+    return tr('paste')
+  },
+  get rename() {
+    return tr('rename')
+  },
+  get recycle() {
+    return tr('moveToTrash')
+  },
+  get details() {
+    return tr('viewDetails')
+  },
+  get analyze() {
+    return tr('aiAnalysis')
+  },
+}
+
 const bindings = defineModel<Bindings>({ required: true })
 const recording = ref<Shortcut>()
 const groups = [
-  { title: '全局', ids: commands.slice(0, 4) },
-  { title: '文件浏览', ids: commands.slice(4, 9) },
-  { title: '文件操作', ids: commands.slice(9) },
+  {
+    get title() {
+      return tr('global')
+    },
+    ids: commands.slice(0, 4),
+  },
+  {
+    get title() {
+      return tr('browseFiles')
+    },
+    ids: commands.slice(4, 9),
+  },
+  {
+    get title() {
+      return tr('fileActions')
+    },
+    ids: commands.slice(9),
+  },
 ]
 
 function assign(id: Shortcut, value: string) {
   const other = conflict(bindings.value, id, value)
-  if (other) return notify('warning', value + ' 已用于「' + labels[other] + '」，请先解除绑定。')
+  if (other) return notify('warning', tr('isAssignedToClearItFirst', { value, other: labels[other] }))
   bindings.value = { ...bindings.value, [id]: value }
   recording.value = undefined
 }
@@ -43,13 +115,13 @@ function record(event: KeyboardEvent, id: Shortcut) {
   }
   const value = combination(event)
   if (!value) return
-  if (!valid(value)) return notify('warning', '请选择功能键或 Ctrl、Alt 与字母、数字等组成的快捷键。')
+  if (!valid(value)) return notify('warning', tr('useAFunctionKeyOrCombine'))
   assign(id, value)
 }
 
 async function reset() {
   try {
-    await confirmAction('所有自定义快捷键将恢复为默认值。', '恢复快捷键', '恢复')
+    await confirmAction(tr('allCustomShortcutsWillBeReset'), tr('resetShortcuts'), tr('reset'))
     bindings.value = { ...defaults }
   } catch {
     /* cancelled */
@@ -61,11 +133,13 @@ async function reset() {
   <SectionPanel class="shortcuts">
     <template #header>
       <div class="shortcut-row">
-        <strong>快捷键</strong>
-        <Button class="text-primary" type="button" size="sm" variant="ghost" @click="reset">全部恢复默认</Button>
+        <strong>{{ tr('shortcuts') }}</strong>
+        <Button class="text-primary" type="button" size="sm" variant="ghost" @click="reset">
+          {{ tr('resetAll') }}
+        </Button>
       </div>
     </template>
-    <span class="text-muted-foreground text-xs">点击按键后输入新组合，Esc 取消。更改立即生效并保存在此设备。</span>
+    <span class="text-muted-foreground text-xs">{{ tr('clickAShortcutAndPressA') }}</span>
     <Accordion type="single" collapsible>
       <Disclosure v-for="group in groups" :key="group.title" :title="group.title" :value="group.title">
         <div v-for="id in group.ids" :key="id" class="shortcut-row">
@@ -75,7 +149,7 @@ async function reset() {
             size="sm"
             :variant="recording === id ? 'default' : 'outline'"
             :data-shortcut="id"
-            :aria-label="'修改快捷键 ' + labels[id]"
+            :aria-label="tr('changeShortcut') + ' ' + labels[id]"
             @click="
               recording = id
               ;($event.currentTarget as HTMLElement).focus()
@@ -83,7 +157,7 @@ async function reset() {
             @blur="recording = undefined"
             @keydown="record($event, id)"
           >
-            {{ recording === id ? '请按新组合…' : bindings[id] || '未设置' }}
+            {{ recording === id ? tr('pressKeys') : bindings[id] || tr('unassigned') }}
           </Button>
           <Button
             class="px-1.5 h-7"
@@ -93,7 +167,7 @@ async function reset() {
             :disabled="!bindings[id]"
             @click="assign(id, '')"
           >
-            清除
+            {{ tr('clearShortcut') }}
           </Button>
           <Button
             class="text-primary px-1.5 h-7"
@@ -103,7 +177,7 @@ async function reset() {
             :disabled="bindings[id] === defaults[id]"
             @click="assign(id, defaults[id])"
           >
-            恢复
+            {{ tr('reset') }}
           </Button>
         </div>
       </Disclosure>

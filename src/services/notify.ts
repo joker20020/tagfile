@@ -1,8 +1,22 @@
+import { t as tr } from '@/i18n'
 import { shallowRef } from 'vue'
 import { toast } from 'vue-sonner'
 
 type Notice = 'success' | 'error' | 'info' | 'warning'
-const titles = { success: '操作成功', error: '操作失败', info: '提示', warning: '请注意' }
+const titles = {
+  get success() {
+    return tr('success')
+  },
+  get error() {
+    return tr('actionFailed')
+  },
+  get info() {
+    return tr('info')
+  },
+  get warning() {
+    return tr('attention')
+  },
+}
 
 export function notify(type: Notice, message: string) {
   toast[type](titles[type], {
@@ -21,7 +35,7 @@ interface Prompt {
 }
 
 export const prompt = shallowRef<Prompt>()
-export function confirmAction(message: string, title: string, confirm = '确定', cancel = '取消') {
+export function confirmAction(message: string, title: string, confirm = tr('ok'), cancel = tr('cancel')) {
   prompt.value?.finish(false)
   return new Promise<void>((resolve, reject) => {
     prompt.value = {

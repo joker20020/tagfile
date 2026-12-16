@@ -650,10 +650,27 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
+.column-track {
+  min-width: min-content;
+}
+.pane-grid > div {
+  display: contents;
+}
+[data-column='type'] {
+  padding-inline-start: 6px;
+}
+[data-column='size'] {
+  text-align: end;
+}
+[data-column='modifiedAt'],
+[data-column='createdAt'],
+[data-column='size'] {
+  font-variant-numeric: tabular-nums;
+}
 .column-labels,
 .pane-list .file-entry {
   display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) minmax(0, 29%) 15%;
+  grid-template-columns: var(--tracks);
   align-items: center;
   gap: 6px;
 }
@@ -827,14 +844,6 @@
   display: none;
 }
 @container pane (max-width:440px) {
-  .pane-list :is(.entry-type, .column-labels span:nth-child(4)) {
-    display: none;
-  }
-  .column-labels,
-  .pane-list .file-entry {
-    grid-template-columns: 20px minmax(0, 1fr) minmax(0, 28%);
-    gap: 4px;
-  }
   .pane-workspace {
     padding-left: 6px;
   }
@@ -851,14 +860,8 @@
   }
 }
 @container pane (max-width:290px) {
-  .pane-list .file-tags,
-  .column-labels span:nth-child(3),
   .pane-workspace > svg {
     display: none;
-  }
-  .column-labels,
-  .pane-list .file-entry {
-    grid-template-columns: 20px minmax(0, 1fr);
   }
   .pane-controls {
     align-self: start;
@@ -910,7 +913,7 @@
 }
 .detail-header,
 .details > .notice,
-.details > [aria-label='外部条目'] {
+.details > [data-external-entry] {
   grid-column: 1/-1;
 }
 .detail-header {

@@ -7,6 +7,16 @@ from ..catalog.compat import Sidecar, transfer_sidecar
 from .records import read_json, write_json
 
 
+def list_attributes(info: os.stat_result, directory: bool) -> dict:
+    """Timestamps in Unix milliseconds. Unix ctime is not a creation time."""
+    created = getattr(info, "st_birthtime_ns", None)
+    return {
+        "size": None if directory else info.st_size,
+        "modifiedAt": info.st_mtime_ns // 1_000_000,
+        "createdAt": created // 1_000_000 if created is not None else None,
+    }
+
+
 def inventory(root: Path, *, skipped=None) -> list[Path]:
     if root.is_symlink() or root.is_junction():
         raise ValueError("目录操作不能通过符号链接或目录联接")

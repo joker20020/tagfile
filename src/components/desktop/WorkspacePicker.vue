@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { ref, computed } from 'vue'
 import {
   ComboboxRoot,
@@ -34,11 +35,11 @@ const matches = computed(() =>
       <ComboboxInput
         v-model="query"
         class="min-w-0 flex-1"
-        aria-label="同步工作空间"
-        placeholder="选择或搜索空间"
+        :aria-label="tr('syncWorkspace')"
+        :placeholder="tr('selectOrSearchWorkspaces')"
         :display-value="(id) => spaces.find((s) => s.id === id)?.name ?? ''"
       />
-      <ComboboxTrigger aria-label="选择同步空间"><ChevronDown class="size-4" /></ComboboxTrigger>
+      <ComboboxTrigger :aria-label="tr('chooseAWorkspaceToSync')"><ChevronDown class="size-4" /></ComboboxTrigger>
     </ComboboxAnchor>
     <ComboboxPortal>
       <ComboboxContent
@@ -54,10 +55,10 @@ const matches = computed(() =>
           :title="s.path"
           class="flex flex-col p-2 rounded-sm data-highlighted:bg-accent data-disabled:opacity-60"
         >
-          {{ s.name }}{{ s.available ? '' : '（离线）' }}
+          {{ s.name }}{{ s.available ? '' : tr('offlineSuffix') }}
           <span class="text-xs truncate text-muted-foreground">{{ s.path }}</span>
         </ComboboxItem>
-        <p v-if="!matches.length" class="p-2">没有匹配的空间</p>
+        <p v-if="!matches.length" class="p-2">{{ tr('noMatchingWorkspaces') }}</p>
       </ComboboxContent>
     </ComboboxPortal>
   </ComboboxRoot>

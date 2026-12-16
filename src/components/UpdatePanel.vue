@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t as tr, locale } from '@/i18n'
+
 import SectionPanel from '@/components/desktop/SectionPanel.vue'
 import Notice from '@/components/desktop/Notice.vue'
 import { Badge } from '@/components/ui/badge'
@@ -24,43 +26,99 @@ const requestError = ref('')
 const notesHtml = ref('')
 
 const labels: Record<string, string> = {
-  idle: '等待检查',
-  checking: '正在检查',
-  available: '有可用更新',
-  downloading: '正在下载',
-  ready: '可以安装',
-  up_to_date: '已是最新版本',
-  installing: '正在启动安装',
-  error: '更新失败',
-  busy: '更新服务正忙',
-  disabled: '由系统管理',
+  get idle() {
+    return tr('readyToCheck')
+  },
+  get checking() {
+    return tr('checking')
+  },
+  get available() {
+    return tr('updateAvailable')
+  },
+  get downloading() {
+    return tr('downloading')
+  },
+  get ready() {
+    return tr('readyToInstall')
+  },
+  get up_to_date() {
+    return tr('upToDate')
+  },
+  get installing() {
+    return tr('startingInstaller')
+  },
+  get error() {
+    return tr('updateFailed')
+  },
+  get busy() {
+    return tr('updaterBusy')
+  },
+  get disabled() {
+    return tr('managedBySystem')
+  },
 }
 const errors: Record<string, string> = {
-  feed_unavailable: '无法获取或验证更新清单，请检查 GitHub 连接后重试。',
-  download_failed: '下载中断或写入失败。',
-  invalid_download: '安装包大小或校验值不匹配，已停止安装。请重新检查更新。',
-  install_unavailable: '无法启动安装程序，请检查安装权限或前往发布页手动更新。',
-  no_update: '暂无可下载的版本，请重新检查更新。',
-  update_not_ready: '安装包尚未就绪，请重新检查更新。',
+  get feed_unavailable() {
+    return tr('cannotFetchOrVerifyTheUpdate')
+  },
+  get download_failed() {
+    return tr('downloadInterruptedOrWriteFailed')
+  },
+  get invalid_download() {
+    return tr('installerSizeOrChecksumMismatchInstallation')
+  },
+  get install_unavailable() {
+    return tr('cannotStartTheInstallerCheckPermissions')
+  },
+  get no_update() {
+    return tr('noDownloadAvailableCheckForUpdates')
+  },
+  get update_not_ready() {
+    return tr('installerUnavailableCheckForUpdatesAgain')
+  },
 }
 const reasons: Record<string, string> = {
-  network: '网络连接失败',
-  timeout: '连接超时',
-  tls: 'TLS 连接异常',
-  disk: '请检查磁盘空间和写入权限',
-  signature: '更新签名无效',
-  manifest: '清单格式异常',
-  truncated: '服务器返回的内容不完整',
-  invalid_range: '下载范围不匹配',
-  invalid_url: '下载地址无效',
-  digest_mismatch: '文件摘要不匹配',
-  size_mismatch: '文件大小不匹配',
+  get network() {
+    return tr('networkConnectionFailed')
+  },
+  get timeout() {
+    return tr('connectionTimedOut')
+  },
+  get tls() {
+    return tr('tlsConnectionFailed')
+  },
+  get disk() {
+    return tr('checkDiskSpaceAndWritePermissions')
+  },
+  get signature() {
+    return tr('invalidUpdateSignature')
+  },
+  get manifest() {
+    return tr('invalidManifest')
+  },
+  get truncated() {
+    return tr('incompleteServerResponse')
+  },
+  get invalid_range() {
+    return tr('downloadRangeMismatch')
+  },
+  get invalid_url() {
+    return tr('invalidDownloadUrl')
+  },
+  get digest_mismatch() {
+    return tr('checksumMismatch')
+  },
+  get size_mismatch() {
+    return tr('fileSizeMismatch')
+  },
 }
 const message = computed(() => {
   if (requestError.value) return requestError.value
   const { error, reason, httpStatus } = status.value
   const detail = httpStatus ? 'HTTP ' + httpStatus : reasons[reason || '']
-  return error ? (errors[error] || '更新失败，请重新检查更新。') + (detail ? '（' + detail + '）' : '') : ''
+  return error
+    ? (errors[error] || tr('updateFailedCheckForUpdatesAgain')) + (detail ? tr('errorDetail', { detail }) : '')
+    : ''
 })
 const downloading = computed(() => action.value === 'download' || status.value.state === 'downloading')
 const retrying = computed(() => status.value.stage === 'retry')
@@ -88,7 +146,8 @@ const progress = computed(() => {
 const percentage = computed(() =>
   progress.value ? Math.min(99, Math.floor((100 * progress.value.downloaded) / progress.value.total)) : 0,
 )
-const mib = (bytes: number) => (bytes / 1048576).toFixed(1)
+const mib = (bytes: number) =>
+  (bytes / 1048576).toLocaleString(locale.value, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 let disposed = false
 let unsubscribe: (() => Promise<void>) | undefined
 let revision = 0
@@ -96,7 +155,7 @@ let revision = 0
 function openPage(event: MouseEvent, page: 'repository' | 'releases') {
   if (!isSerpens()) return
   event.preventDefault()
-  const failed = () => notify('error', '无法打开系统浏览器，请复制链接访问。')
+  const failed = () => notify('error', tr('cannotOpenBrowserCopyTheLink'))
   void invoke<boolean>('settings.updates.open', { page }).then((ok) => {
     if (!ok) failed()
   }, failed)
@@ -179,7 +238,7 @@ async function run(command: Action) {
   try {
     if (command === 'install') {
       try {
-        await confirmAction(`安装 Tagfile ${version} 时应用会退出。请先完成正在进行的操作。`, '安装更新', '安装')
+        await confirmAction(tr('tagfileWillCloseToInstallFinish', { version }), tr('installUpdate'), tr('install'))
       } catch {
         return
       }
@@ -193,9 +252,15 @@ async function run(command: Action) {
     applyStatus(result.state === 'busy' ? await updater.status(channel) : result)
   } catch {
     requestError.value = {
-      check: '检查更新超时或连接失败，请稍后重试。',
-      download: '无法完成下载，请稍后重试。',
-      install: '安装程序未能启动，请重新检查更新。',
+      get check() {
+        return tr('updateCheckTimedOutOrFailed')
+      },
+      get download() {
+        return tr('downloadFailedTryAgainLater')
+      },
+      get install() {
+        return tr('installerFailedToStartCheckFor')
+      },
     }[command]
     try {
       applyStatus(await updater.status(channel))
@@ -233,7 +298,7 @@ onUnmounted(() => {
   <SectionPanel class="updates">
     <template #header>
       <div class="update-row">
-        <strong>应用更新</strong>
+        <strong>{{ tr('appUpdates') }}</strong>
         <a
           class="inline-flex items-center gap-1 text-primary hover:underline"
           :href="repository"
@@ -242,14 +307,14 @@ onUnmounted(() => {
           @click="openPage($event, 'repository')"
         >
           <Link class="size-4" />
-          项目仓库
+          {{ tr('repository') }}
         </a>
       </div>
     </template>
     <div class="update-row">
       <div>
-        <strong class="current-version">当前版本 v{{ currentVersion }}</strong>
-        <p class="text-muted-foreground text-xs">通过 GitHub Releases 获取已签名的稳定版。</p>
+        <strong class="current-version">{{ tr('currentVersionV') }}{{ currentVersion }}</strong>
+        <p class="text-muted-foreground text-xs">{{ tr('getSignedStableReleasesFromGithub') }}</p>
       </div>
       <Badge
         variant="secondary"
@@ -265,16 +330,16 @@ onUnmounted(() => {
                 : 'info'
         "
       >
-        {{ retrying ? '即将重试' : labels[status.state] || '更新状态未知'
+        {{ retrying ? tr('retryingSoon') : labels[status.state] || tr('unknownUpdateStatus')
         }}{{ status.version ? ' · v' + status.version : '' }}
       </Badge>
       <Badge variant="secondary" v-else data-tone="info" aria-live="polite">
         {{
           connection === 'loading'
-            ? '正在连接更新组件'
+            ? tr('connectingToUpdater')
             : connection === 'unconfigured'
-              ? '未配置发行更新'
-              : '更新组件连接失败'
+              ? tr('releaseUpdatesNotConfigured')
+              : tr('cannotConnectToUpdater')
         }}
       </Badge>
     </div>
@@ -284,16 +349,16 @@ onUnmounted(() => {
         <span class="text-xs">
           {{
             status.state === 'ready'
-              ? '已下载并通过校验'
+              ? tr('downloadedAndVerified')
               : retrying
-                ? '等待重试'
+                ? tr('waitingToRetry')
                 : resumable
-                  ? '已保留下载进度'
+                  ? tr('downloadProgressSaved')
                   : progress
                     ? progress.downloaded >= progress.total
-                      ? '正在校验安装包'
-                      : '正在下载更新'
-                    : '正在连接下载源'
+                      ? tr('verifyingInstaller')
+                      : tr('downloadingUpdate')
+                    : tr('connectingToDownloadServer')
           }}
         </span>
         <span class="text-muted-foreground text-xs" v-if="progress">
@@ -303,14 +368,18 @@ onUnmounted(() => {
       </div>
       <Progress
         v-if="downloading && !progress && status.state !== 'ready'"
-        aria-label="准备下载"
+        :aria-label="tr('preparingDownload')"
         data-pending="true"
         :model-value="30"
       />
-      <Progress v-else aria-label="更新下载进度" :model-value="status.state === 'ready' ? 100 : percentage" />
+      <Progress
+        v-else
+        :aria-label="tr('downloadProgress')"
+        :model-value="status.state === 'ready' ? 100 : percentage"
+      />
     </div>
-    <Notice v-if="connection === 'unconfigured'" tone="info" title="此版本未配置自动更新，可前往发布页手动下载。" />
-    <Notice v-else-if="status.state === 'disabled'" tone="info" title="请通过安装此应用的软件包管理器更新。" />
+    <Notice v-if="connection === 'unconfigured'" tone="info" :title="tr('automaticUpdatesAreUnavailableForThis')" />
+    <Notice v-else-if="status.state === 'disabled'" tone="info" :title="tr('updateUsingThePackageManagerThat')" />
     <Notice v-else-if="message && !retrying" tone="error" :title="message" />
     <div class="update-actions">
       <Button
@@ -322,7 +391,7 @@ onUnmounted(() => {
         @click="connection === 'error' ? connect() : run('check')"
       >
         <Refresh />
-        {{ connection === 'error' ? '重新连接' : '检查更新' }}
+        {{ connection === 'error' ? tr('reconnect') : tr('checkForUpdates') }}
       </Button>
       <Button
         type="button"
@@ -334,7 +403,7 @@ onUnmounted(() => {
         @click="run('download')"
       >
         <Download />
-        {{ resumable ? '继续下载' : canRetryDownload ? '重新下载' : '下载更新' }}
+        {{ resumable ? tr('resumeDownload') : canRetryDownload ? tr('downloadAgain') : tr('downloadUpdate') }}
       </Button>
       <Button
         type="button"
@@ -345,7 +414,7 @@ onUnmounted(() => {
         :disabled="busy"
         @click="run('install')"
       >
-        安装更新
+        {{ tr('installUpdate') }}
       </Button>
       <a
         class="inline-flex items-center gap-1 text-primary hover:underline"
@@ -354,11 +423,11 @@ onUnmounted(() => {
         rel="noopener noreferrer"
         @click="openPage($event, 'releases')"
       >
-        查看发布页
+        {{ tr('viewReleases') }}
       </a>
     </div>
-    <section v-if="status.notes" class="release-notes" aria-label="更新日志">
-      <strong>更新日志 · v{{ status.version }}</strong>
+    <section v-if="status.notes" class="release-notes" :aria-label="tr('releaseNotes')">
+      <strong>{{ tr('releaseNotesV') }}{{ status.version }}</strong>
       <div class="overflow-auto" style="max-height: 240px">
         <div v-if="notesHtml" class="release-markdown" v-html="notesHtml" />
         <div v-else class="plain-notes">{{ status.notes }}</div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr, refreshLanguage } from '@/i18n'
 import { Button } from '@/components/ui/button'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { Monitor, Power as SwitchButton } from '@lucide/vue'
@@ -30,6 +31,7 @@ function onKey(event: KeyboardEvent) {
 }
 function focusMenu() {
   readTheme()
+  refreshLanguage()
   error.value = false
   menu.value?.querySelector('button')?.focus()
 }
@@ -50,19 +52,19 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section ref="menu" class="tray-menu" aria-label="Tagfile 托盘菜单" @contextmenu.prevent>
+  <section ref="menu" class="tray-menu" :aria-label="tr('tagfileTrayMenu')" @contextmenu.prevent>
     <div class="tray-brand">
       <img :src="logo" alt="" />
-      <strong>{{ error ? '操作失败，请重试' : 'Tagfile' }}</strong>
+      <strong>{{ error ? tr('actionFailedTryAgain') : 'Tagfile' }}</strong>
     </div>
     <Button type="button" size="sm" variant="ghost" @click="run(restoreMainWindow)">
       <Monitor />
-      打开主窗口
+      {{ tr('showMainWindow') }}
     </Button>
     <hr />
     <Button type="button" size="sm" variant="ghost" @click="run(exitApp)">
       <SwitchButton />
-      退出 Tagfile
+      {{ tr('quitTagfile') }}
     </Button>
   </section>
 </template>

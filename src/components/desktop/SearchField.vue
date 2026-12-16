@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { Search, X } from '@lucide/vue'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
@@ -17,7 +18,7 @@ defineEmits<{ clear: [] }>()
       variant="ghost"
       size="icon-xs"
       class="absolute right-1"
-      aria-label="清空搜索"
+      :aria-label="tr('clearSearch')"
       @click="
         value = '';
         $emit('clear')

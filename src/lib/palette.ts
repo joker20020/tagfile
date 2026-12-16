@@ -1,9 +1,9 @@
 export const presets = {
-  mint: { name: '薄荷', accent: '#087d6b', tint: '#719e97' },
-  iris: { name: '鸢尾', accent: '#7054cd', tint: '#9890bb' },
-  paper: { name: '暖纸', accent: '#ab581e', tint: '#cca86f' },
-  ocean: { name: '海蓝', accent: '#2465cb', tint: '#7098ce' },
-  ink: { name: '石墨', accent: '#505966', tint: '#888888' },
+  mint: { accent: '#087d6b', tint: '#719e97' },
+  iris: { accent: '#7054cd', tint: '#9890bb' },
+  paper: { accent: '#ab581e', tint: '#cca86f' },
+  ocean: { accent: '#2465cb', tint: '#7098ce' },
+  ink: { accent: '#505966', tint: '#888888' },
 }
 export type Palette = { accent: string; tint: string }
 export type Appearance = {

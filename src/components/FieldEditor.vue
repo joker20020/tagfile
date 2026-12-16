@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import SectionPanel from '@/components/desktop/SectionPanel.vue'
 import Choice from '@/components/desktop/Choice.vue'
 import CheckField from '@/components/desktop/CheckField.vue'
@@ -47,12 +48,24 @@ const props = defineProps<{ workspaceId: string; fields: Field[] }>()
 const emit = defineEmits<{ saved: [] }>()
 
 const typeLabels: Record<string, string> = {
-  text: '文本',
-  number: '数字',
-  bool: '布尔',
-  date: '日期',
-  enum: '枚举',
-  multi: '多选',
+  get text() {
+    return tr('text')
+  },
+  get number() {
+    return tr('number')
+  },
+  get bool() {
+    return tr('boolean')
+  },
+  get date() {
+    return tr('date')
+  },
+  get enum() {
+    return tr('enum')
+  },
+  get multi() {
+    return tr('multipleChoice')
+  },
 }
 const emptyField = () => ({ name: '', type: 'text', options: [], archived: false })
 const draft = ref<Field>(emptyField())
@@ -135,14 +148,14 @@ function showPreview() {
   return run(async (workspaceId, current) => {
     const result = await workspaceCommand<Preview>(workspaceId, 'catalog.fieldPreview', { definition: values })
     if (current()) preview.value = result
-  }, '无法预览字段，请检查字段名称和选项。')
+  }, tr('cannotPreviewCheckTheFieldName'))
 }
 
 function saveField(review?: Preview) {
   const values = definition.value
   if (!values.name) return
   if (props.fields.some((field) => field.name === values.name && field.id !== values.id)) {
-    notify('error', '字段名称已被使用。')
+    notify('error', tr('fieldNameAlreadyInUse'))
     return
   }
   return run(
@@ -160,9 +173,9 @@ function saveField(review?: Preview) {
         committed.value = true
       }
       emit('saved')
-      if (!review) notify('success', '字段已保存。')
+      if (!review) notify('success', tr('fieldSavedNotice'))
     },
-    review ? '无法确认字段迁移。请重新预览，查看当前值后再确认。' : '无法保存字段，请检查字段名称和选项。',
+    review ? tr('cannotConfirmMigrationPreviewTheCurrent') : tr('cannotSaveCheckTheFieldName'),
   )
 }
 
@@ -182,11 +195,11 @@ function showValue(value: unknown) {
       <template #title>
         <span class="field-heading">
           <span class="glyph"><Document /></span>
-          自定义字段定义
+          {{ tr('customFieldDefinitions') }}
         </span>
       </template>
       <div class="field-editor-body">
-        <div class="flex items-center flex-wrap gap-2" role="group" aria-label="字段定义列表">
+        <div class="flex items-center flex-wrap gap-2" role="group" :aria-label="tr('fieldDefinitions')">
           <Button
             type="button"
             size="sm"
@@ -197,7 +210,7 @@ function showValue(value: unknown) {
             :aria-pressed="original?.name === field.name"
             @click="selectField(field)"
           >
-            {{ field.name }}{{ field.archived ? '（已归档）' : '' }}
+            {{ field.name }}{{ field.archived ? tr('archived') : '' }}
           </Button>
           <Button
             type="button"
@@ -208,7 +221,7 @@ function showValue(value: unknown) {
             @click="selectField()"
           >
             <Plus />
-            新建字段
+            {{ tr('newField') }}
           </Button>
         </div>
         <SectionPanel>
@@ -216,21 +229,21 @@ function showValue(value: unknown) {
             <fieldset :disabled="busy" class="contents">
               <div class="field-form-grid">
                 <div class="field">
-                  <span class="field-label">字段名称</span>
+                  <span class="field-label">{{ tr('fieldName') }}</span>
                   <div class="field-control">
                     <Input
                       v-model="draft.name"
-                      aria-label="字段名"
-                      placeholder="例如：项目状态"
+                      :aria-label="tr('definitionName')"
+                      :placeholder="tr('exampleProjectStatus')"
                       maxlength="128"
                       required
                     />
                   </div>
                 </div>
                 <div class="field">
-                  <span class="field-label">字段类型</span>
+                  <span class="field-label">{{ tr('fieldType') }}</span>
                   <div class="field-control">
-                    <Choice v-model="draft.type" aria-label="字段类型">
+                    <Choice v-model="draft.type" :aria-label="tr('fieldType')">
                       <SelectItem v-for="(label, kind) in typeLabels" :key="kind" :value="kind">
                         {{ label }}
                       </SelectItem>
@@ -239,18 +252,25 @@ function showValue(value: unknown) {
                 </div>
               </div>
               <div class="field" v-if="usesOptions">
-                <span class="field-label">字段选项</span>
+                <span class="field-label">{{ tr('fieldOptions') }}</span>
                 <div class="field-control">
-                  <Textarea aria-label="字段选项" v-model="options" :rows="3" placeholder="每行填写一个选项" />
+                  <Textarea
+                    :aria-label="tr('fieldOptions')"
+                    v-model="options"
+                    :rows="3"
+                    :placeholder="tr('oneOptionPerLine')"
+                  />
                 </div>
               </div>
               <div class="field">
-                <div class="field-control"><CheckField v-model="draft.archived">归档</CheckField></div>
+                <div class="field-control">
+                  <CheckField v-model="draft.archived">{{ tr('archive') }}</CheckField>
+                </div>
               </div>
               <div class="flex items-center flex-wrap gap-2">
                 <Button type="submit" size="sm" variant="default" :disabled="!definition.name">
                   <component :is="requiresReview ? Search : Check" />
-                  {{ requiresReview ? '预览字段变更' : '保存字段' }}
+                  {{ requiresReview ? tr('previewFieldChanges') : tr('saveField') }}
                 </Button>
                 <Button
                   type="button"
@@ -259,47 +279,63 @@ function showValue(value: unknown) {
                   v-if="original && !requiresReview"
                   @click="showPreview"
                 >
-                  预览现有值
+                  {{ tr('previewExistingValues') }}
                 </Button>
               </div>
             </fieldset>
           </form>
         </SectionPanel>
 
-        <section v-if="preview" class="field-review" aria-label="字段变更预览">
+        <section v-if="preview" class="field-review" :aria-label="tr('fieldChangePreview')">
           <SectionPanel>
             <div class="field-editor-body">
-              <Notice :tone="committed ? 'success' : 'info'" :title="committed ? '字段已保存' : '字段变更预览'">
+              <Notice
+                :tone="committed ? 'success' : 'info'"
+                :title="committed ? tr('fieldSaved') : tr('fieldChangePreview')"
+              >
                 <template #default>
                   <span v-if="committed">
-                    已转换 {{ preview.converted }} 项，保留 {{ preview.failed }} 项原值。
+                    {{
+                      tr('convertedOriginalValuesKept', { converted: preview.converted, failed: preview.failed })
+                    }}
                   </span>
                   <span v-else>
                     <template v-if="preview.oldType !== preview.newType">
-                      由{{ typeLabels[preview.oldType] }}改为{{ typeLabels[preview.newType] }}，
+                      {{
+                        tr('changeFieldType', {
+                          oldType: typeLabels[preview.oldType],
+                          newType: typeLabels[preview.newType],
+                        })
+                      }}
                     </template>
-                    共 {{ preview.total }} 项
+                    {{ tr('total', { total: preview.total }) }}
                   </span>
                 </template>
               </Notice>
               <div class="flex items-center flex-wrap gap-2" v-if="!committed">
-                <Badge variant="secondary" data-tone="success">可转换 {{ preview.converted }}</Badge>
-                <Badge variant="secondary" data-tone="info">无需转换 {{ preview.unchanged }}</Badge>
-                <Badge variant="secondary" data-tone="warning">无法转换 {{ preview.failed }}</Badge>
+                <Badge variant="secondary" data-tone="success">
+                  {{ tr('convertible', { converted: preview.converted }) }}
+                </Badge>
+                <Badge variant="secondary" data-tone="info">
+                  {{ tr('unchanged', { unchanged: preview.unchanged }) }}
+                </Badge>
+                <Badge variant="secondary" data-tone="warning">
+                  {{ tr('failed', { failed: preview.failed }) }}
+                </Badge>
               </div>
               <Notice
                 v-if="preview.failed && !committed"
                 tone="warning"
-                title="确认后，无法转换的条目会保留原值。"
+                :title="tr('itemsThatCannotBeConvertedWill')"
               />
               <dl v-if="reviewEntries.length" class="max-h-56 overflow-auto divide-y">
                 <div v-for="row in reviewEntries" :key="row.entryId" class="grid gap-2 py-2 grid-cols-2">
                   <dt class="break-all">{{ row.path }}</dt>
                   <dd>
-                    原值
+                    {{ tr('originalValue') }}
                     <code>{{ showValue(row.oldValue) }}</code>
                     <div v-if="row.status === 'converted'">
-                      转换为
+                      {{ tr('convertTo') }}
                       <code>{{ showValue(row.newValue) }}</code>
                     </div>
                     <div v-else>{{ row.reason }}</div>
@@ -316,10 +352,10 @@ function showValue(value: unknown) {
                   @click="saveField(preview)"
                 >
                   <Check />
-                  确认字段迁移
+                  {{ tr('confirmMigration') }}
                 </Button>
                 <Button type="button" size="sm" variant="outline" :disabled="busy" @click="clearPreview">
-                  关闭预览
+                  {{ tr('closePreview') }}
                 </Button>
               </div>
             </div>

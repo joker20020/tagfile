@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import SectionPanel from '@/components/desktop/SectionPanel.vue'
 import Choice from '@/components/desktop/Choice.vue'
 import SearchField from '@/components/desktop/SearchField.vue'
@@ -72,8 +73,10 @@ import FilePreview from './components/FilePreview.vue'
 import { useTheme } from './services/theme'
 import TitleBar from './components/TitleBar.vue'
 
-import type { Entry } from '@/types/entry'
+import type { Entry, ListAttributes } from '@/types/entry'
 import FileGlyph from '@/components/FileGlyph.vue'
+import { columns, columnText } from '@/services/columns'
+import ColumnMenu from '@/components/ColumnMenu.vue'
 import EntryCollection from '@/components/EntryCollection.vue'
 import { Checkbox } from '@/components/ui/checkbox'
 
@@ -107,7 +110,7 @@ interface LinkedLocation {
   offline: boolean
 }
 interface LinkedPage {
-  entries: { path: string; name: string; directory: boolean }[]
+  entries: (ListAttributes & { path: string; name: string; directory: boolean })[]
   total: number
   offline: boolean
 }
@@ -148,14 +151,33 @@ interface FileClipboard {
 
 const fileMime = 'application/x-tagfile-file-copy'
 const tagMime = 'application/x-tagfile-tag'
-const labels = { left: '左栏', right: '右栏' }
+const labels = {
+  get left() {
+    return tr('leftPane')
+  },
+  get right() {
+    return tr('rightPane')
+  },
+}
 const views = {
-  files: '文件',
-  workspaces: '工作空间',
-  devices: '设备同步',
-  ai: 'AI 助手',
-  jobs: '后台任务',
-  settings: '设置',
+  get files() {
+    return tr('files')
+  },
+  get workspaces() {
+    return tr('workspaces')
+  },
+  get devices() {
+    return tr('devices')
+  },
+  get ai() {
+    return tr('aiAssistant')
+  },
+  get jobs() {
+    return tr('tasks')
+  },
+  get settings() {
+    return tr('settings')
+  },
 }
 const viewIcons = {
   files: Folder,
@@ -165,7 +187,20 @@ const viewIcons = {
   jobs: Tickets,
   settings: Setting,
 }
-const fileActionLabels = { create: '新建文件夹', rename: '重命名', move: '移动到文件夹', copy: '复制' }
+const fileActionLabels = {
+  get create() {
+    return tr('newFolder')
+  },
+  get rename() {
+    return tr('rename')
+  },
+  get move() {
+    return tr('moveToFolder')
+  },
+  get copy() {
+    return tr('copy')
+  },
+}
 
 function newPane(space: Space | null = null, directory = space?.directory ?? ''): Pane {
   return {
@@ -194,7 +229,7 @@ const active = computed(() => currentPane.value.space)
 const hasWorkspace = computed(() => visibleSides.value.some((side) => panes[side].space))
 const view = ref<ViewName>('files')
 const visited = ref(new Set<ViewName>())
-const layout = ref('列表')
+const layout = ref<'list' | 'grid'>('list')
 watch(layout, (value) => {
   try {
     localStorage.setItem('tagfile-layout', value)
@@ -236,6 +271,12 @@ const analysisTarget = shallowRef<AnalysisTarget | null>(null)
 const analysisRevision = ref(0)
 const tag = ref('')
 const fields = ref<Field[]>([])
+const columnFields = computed(() => [
+  ...new Set([
+    ...fields.value.filter((field) => !field.archived).map((field) => field.name),
+    ...visibleSides.value.flatMap((side) => panes[side].entries.flatMap((entry) => Object.keys(entry.fields))),
+  ]),
+])
 const fieldName = ref('')
 const fieldValue = ref('')
 const lastEdit = ref<{ entryId: string; operationId: string } | null>(null)
@@ -307,7 +348,7 @@ watch(shortcuts, (values) => {
   try {
     localStorage.setItem(storageKey, JSON.stringify(values))
   } catch {
-    notify('warning', '无法保存快捷键，更改仅在本次运行中有效。')
+    notify('warning', tr('couldNotSaveShortcutsChangesApply'))
   }
 })
 
@@ -340,7 +381,12 @@ function onShortcut(event: KeyboardEvent) {
     return
   const global = ['settings', 'devices', 'folder', 'search'].includes(command)
   if (!global && view.value !== 'files') return
-  if (['copy', 'cut', 'selectAll'].includes(command) && window.getSelection()?.toString() && !document.activeElement?.closest('[role=dialog][data-state=closed]')) return
+  if (
+    ['copy', 'cut', 'selectAll'].includes(command) &&
+    window.getSelection()?.toString() &&
+    !document.activeElement?.closest('[role=dialog][data-state=closed]')
+  )
+    return
   event.preventDefault()
   if (busy.value || event.repeat) return
   const side = focused.value
@@ -388,7 +434,7 @@ async function run(work: () => Promise<void>) {
   } catch (failure) {
     notify(
       'error',
-      failure instanceof Error && failure.message ? failure.message : '操作未完成。请检查文件夹后重试。',
+      failure instanceof Error && failure.message ? failure.message : tr('actionFailedCheckTheFolderAnd'),
     )
   } finally {
     busy.value = false
@@ -444,6 +490,9 @@ async function load(side: Side) {
       externalPath: item.path,
       name: item.name,
       directory: item.directory,
+      size: item.size,
+      modifiedAt: item.modifiedAt,
+      createdAt: item.createdAt,
       revision: 0,
       kind: 'external',
       tags: [],
@@ -651,7 +700,7 @@ async function locateWorkspace(id: string) {
     })
     if (result) {
       await refreshWorkspaceStatus(true)
-      notify('success', '工作空间已重新连接。')
+      notify('success', tr('workspaceReconnected'))
     }
   })
 }
@@ -661,9 +710,9 @@ async function forgetWorkspace(id: string) {
   if (!space) return
   try {
     await confirmAction(
-      `将「${space.name}」从此设备的工作空间列表移除？原文件和空间数据会保留在文件夹中。`,
-      '移除工作空间',
-      '移除',
+      tr('removeFromThisDeviceSWorkspace', { name: space.name }),
+      tr('removeWorkspace'),
+      tr('remove'),
     )
   } catch {
     return
@@ -681,7 +730,7 @@ async function forgetWorkspace(id: string) {
       }
     }
     if (clipboard.value?.workspaceId === id) clipboard.value = null
-    notify('success', '已从此设备移除工作空间。')
+    notify('success', tr('workspaceRemovedFromThisDevice'))
   })
 }
 
@@ -865,7 +914,7 @@ async function saveField() {
   const type = fields.value.find((field) => field.name === name)?.type
   let value: unknown = fieldValue.value
   if (type === 'number') value = fieldValue.value.trim() ? Number(fieldValue.value) : null
-  if (type === 'bool') value = ['true', '是', '1'].includes(fieldValue.value.trim().toLowerCase())
+  if (type === 'bool') value = ['true', 'yes', '是', '1'].includes(fieldValue.value.trim().toLowerCase())
   if (type === 'multi')
     value = fieldValue.value
       .split(/[,，]/)
@@ -877,7 +926,7 @@ async function saveField() {
 async function manage(action: string, path = '', entry = currentPane.value.selected) {
   await run(async () => {
     await operate('entries.action', { action, path, entryId: entry?.id ?? '', operationId: crypto.randomUUID() })
-    if (action === 'copy') notify('success', '已提交复制任务，可在后台任务查看进度。')
+    if (action === 'copy') notify('success', tr('copyQueuedTrackProgressInTasks'))
     else {
       if (action === 'move' && entry?.directory) updateBrowsedDirectory(workspaceId.value, entry.path, path, true)
       currentPane.value.selected = null
@@ -935,7 +984,7 @@ async function fileCommand(command: string) {
   else if (command === 'scan')
     await run(async () => {
       await operate('entries.scan')
-      notify('success', '已提交扫描任务。')
+      notify('success', tr('scanQueued'))
     })
   else if (command === 'forget') await forgetWorkspace(workspaceId.value)
 }
@@ -943,7 +992,11 @@ async function fileCommand(command: string) {
 async function purgeEntry(entry: Entry) {
   const owner = workspaceId.value
   try {
-    await confirmAction(`永久删除「${entry.name}」？删除后无法从回收区还原。`, '永久删除', '永久删除')
+    await confirmAction(
+      tr('permanentlyDeleteYouCannotRestoreIt', { name: entry.name }),
+      tr('deletePermanently'),
+      tr('deletePermanently'),
+    )
   } catch {
     return
   }
@@ -956,7 +1009,7 @@ async function purgeEntry(entry: Entry) {
         path: '',
         operationId: crypto.randomUUID(),
       })
-      notify('success', '已永久删除。')
+      notify('success', tr('permanentlyDeleted'))
     } finally {
       trash.value = await operate<Entry[]>('entries.trash')
     }
@@ -983,7 +1036,7 @@ function startAnalysis(side: Side, entry?: Entry) {
   if (selection.some((item) => !canAnalyze(item, side))) return
   const folder = selection.length === 1 && selection[0].directory ? selection[0] : null
   if (!folder && selection.some((item) => item.directory)) {
-    notify('info', '请选择一个文件夹，或选择需要分析的文件。')
+    notify('info', tr('chooseAFolderOrSelectFiles'))
     return
   }
   const pane = panes[side]
@@ -994,7 +1047,7 @@ function startAnalysis(side: Side, entry?: Entry) {
     directoryId: folder?.id ?? link?.id ?? (selection.length ? null : pane.directoryId),
     label:
       selection.length > 1
-        ? `已选 ${selection.length} 个文件`
+        ? tr('selectedFiles', { count: selection.length })
         : (folder?.path ?? selection[0]?.path ?? pane.directory) || space.name,
     external: Boolean(link),
   }
@@ -1039,9 +1092,11 @@ async function recycleEntries(side: Side, entries: Entry[]) {
   const space = paneSpaceId(side)
   try {
     await confirmAction(
-      entries.length === 1 ? `将「${entries[0].name}」移到回收区？` : `将选中的 ${entries.length} 项移到回收区？`,
-      '删除条目',
-      '移到回收区',
+      entries.length === 1
+        ? tr('moveToTheTrash', { name: entries[0].name })
+        : tr('moveTheSelectedItemsToThe', { count: entries.length }),
+      tr('deleteItem'),
+      tr('moveToTrash'),
     )
   } catch {
     return
@@ -1074,8 +1129,8 @@ async function recycleEntries(side: Side, entries: Entry[]) {
         ...clipboard.value,
         entries: clipboard.value.entries.filter((entry) => !removed.has(entry.id)),
       }
-    if (removed.size) notify('success', `已将 ${removed.size} 项移到回收区。`)
-    if (failures.length) notify('error', '无法删除 ' + failures.join('、'))
+    if (removed.size) notify('success', tr('movedToTrash', { count: removed.size }))
+    if (failures.length) notify('error', tr('couldNotDelete') + failures.join(tr('listSeparator')))
     await reloadAll()
   })
 }
@@ -1105,7 +1160,10 @@ async function executeFileCommand(command: string, side: Side, entry: Entry | un
     clipboard.value = { action: command === 'cut' ? 'move' : 'copy', workspaceId: paneSpaceId(side), entries }
     notify(
       'info',
-      `已${command === 'cut' ? '剪切' : '复制'} ${entries.length} 项。请在目标目录打开右键菜单并选择「粘贴」。`,
+      tr('rightClickInsideTheDestinationFolder', {
+        action: command === 'cut' ? tr('cut') : tr('copy'),
+        count: entries.length,
+      }),
     )
   } else if (command === 'paste' && clipboard.value && canPasteTo(side) && (!entry || inWorkspace(entry, side))) {
     const current = clipboard.value
@@ -1201,14 +1259,17 @@ async function transferTo(
         transferred.add(entry.id)
       } catch (failure) {
         failures.push(
-          entry.name + (failure instanceof Error && failure.message ? '（' + failure.message + '）' : ''),
+          entry.name + (failure instanceof Error && failure.message ? tr('errorDetail', { detail: failure.message }) : ''),
         )
       }
     }
     if (transferred.size && (crossWorkspace || action === 'copy')) {
       notify(
         'success',
-        `已提交 ${transferred.size} 个${action === 'copy' ? '复制' : '移动'}任务，可在后台任务查看进度。`,
+        tr('queuedTasksTrackProgressInTasks', {
+          count: transferred.size,
+          action: action === 'copy' ? tr('copy') : tr('move'),
+        }),
       )
     }
     if (transferred.size && action === 'move' && !crossWorkspace) {
@@ -1218,11 +1279,16 @@ async function transferTo(
         if (pane.selected && transferred.has(pane.selected.id)) pane.selected = null
       }
       if (detailsOpen.value && !detail.value) detailsOpen.value = false
-      notify('success', `已移动 ${transferred.size} 项。`)
+      notify('success', tr('movedItems', { count: transferred.size }))
       await reloadAll()
     }
     const issues = [...skipped, ...failures]
-    if (issues.length) notify('error', `无法${action === 'copy' ? '复制' : '移动'}到目标目录：` + issues.join('、'))
+    if (issues.length)
+      notify(
+        'error',
+        tr('failedForTheDestinationFolder', { action: action === 'copy' ? tr('copy') : tr('move') }) +
+          issues.join(tr('listSeparator')),
+      )
   })
   return transferred
 }
@@ -1270,15 +1336,15 @@ function entryIcon(entry: Entry) {
 }
 function entryKind(entry: Entry) {
   return entry.directory
-    ? '文件夹'
+    ? tr('folder')
     : entry.kind === 'link'
-      ? '外部链接'
-      : (/\.([a-z0-9]{1,12})$/i.exec(entry.name)?.[1]?.toUpperCase() ?? '文件')
+      ? tr('externalLink')
+      : (/\.([a-z0-9]{1,12})$/i.exec(entry.name)?.[1]?.toUpperCase() ?? tr('files'))
 }
 
 onMounted(async () => {
   try {
-    if (localStorage.getItem('tagfile-layout') === '网格') layout.value = '网格'
+    if (['grid', '网格'].includes(localStorage.getItem('tagfile-layout') || '')) layout.value = 'grid'
     dual.value = localStorage.getItem('tagfile-dual') !== 'false'
     const sidebar = localStorage.getItem('tagfile-sidebar-collapsed')
     if (sidebar !== null) sidebarPreference.value = sidebar === 'true'
@@ -1319,8 +1385,8 @@ onUnmounted(() => {
       <SearchField
         :id="'file-search-' + focused"
         v-model="currentPane.query"
-        aria-label="搜索文件"
-        :placeholder="(dual ? labels[focused] + ' · ' : '') + '搜索文件、标签或字段'"
+        :aria-label="tr('searchFiles')"
+        :placeholder="(dual ? labels[focused] + ' · ' : '') + tr('searchFilesTagsOrFields')"
         :disabled="!!currentPane.link || !active.available"
         @keydown.enter.prevent="!$event.isComposing && goToPage(focused)"
         @clear="goToPage(focused)"
@@ -1330,7 +1396,7 @@ onUnmounted(() => {
   </TitleBar>
   <div class="app-shell" :class="{ collapsed: sidebarCollapsed }">
     <aside class="app-sidebar">
-      <nav id="main-navigation" aria-label="主导航">
+      <nav id="main-navigation" :aria-label="tr('mainNavigation')">
         <template v-for="(label, item) in views" :key="item">
           <button
             v-if="item !== 'settings'"
@@ -1346,22 +1412,28 @@ onUnmounted(() => {
           <button
             v-if="item === 'workspaces'"
             :disabled="!active?.available || !!currentPane.link"
-            title="标签库"
-            aria-label="标签库"
+            :title="tr('tagLibrary')"
+            :aria-label="tr('tagLibrary')"
             @click="
               changeView('files');
               catalogOpen = true
             "
           >
             <CollectionTag />
-            <span>标签库</span>
+            <span>{{ tr('tagLibrary') }}</span>
           </button>
         </template>
       </nav>
       <div v-if="!sidebarCollapsed" class="sidebar-places">
         <h3>
-          工作空间
-          <Button size="icon-xs" variant="ghost" aria-label="打开工作空间" @click="chooseFolder" :disabled="busy">
+          {{ tr('workspaces') }}
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            :aria-label="tr('openWorkspace')"
+            @click="chooseFolder"
+            :disabled="busy"
+          >
             <Plus />
           </Button>
         </h3>
@@ -1378,10 +1450,10 @@ onUnmounted(() => {
         >
           <HardDrive />
           <span class="truncate">{{ space.name }}</span>
-          <small v-if="!space.available">离线</small>
+          <small v-if="!space.available">{{ tr('offline') }}</small>
         </button>
         <template v-if="usedTags.length && !currentPane.link">
-          <h3>当前页标签</h3>
+          <h3>{{ tr('tagsOnThisPage') }}</h3>
           <button
             v-for="name in usedTags"
             :key="name"
@@ -1402,30 +1474,30 @@ onUnmounted(() => {
         <button
           :disabled="busy || !active?.available"
           @click="fileCommand('trash')"
-          title="回收区"
-          aria-label="回收区"
+          :title="tr('trash')"
+          :aria-label="tr('trash')"
         >
           <Delete />
-          <span>回收区</span>
+          <span>{{ tr('trash') }}</span>
         </button>
         <button
           data-view="settings"
           :aria-current="view === 'settings' ? 'page' : undefined"
-          title="设置"
-          aria-label="设置"
+          :title="tr('settings')"
+          :aria-label="tr('settings')"
           @click="changeView('settings')"
         >
           <Setting />
-          <span>设置</span>
+          <span>{{ tr('settings') }}</span>
         </button>
         <button
           class="sidebar-theme"
-          :aria-label="dark ? '切换为浅色外观' : '切换为深色外观'"
-          :title="dark ? '切换为浅色外观' : '切换为深色外观'"
+          :aria-label="dark ? tr('switchToLightMode') : tr('switchToDarkMode')"
+          :title="dark ? tr('switchToLightMode') : tr('switchToDarkMode')"
           @click="setTheme(dark ? 'light' : 'dark')"
         >
           <component :is="dark ? Sunny : Moon" />
-          <span>{{ dark ? '浅色外观' : '深色外观' }}</span>
+          <span>{{ dark ? tr('lightMode') : tr('darkMode') }}</span>
         </button>
       </div>
     </aside>
@@ -1433,49 +1505,49 @@ onUnmounted(() => {
       <header class="app-header" v-if="view !== 'devices' && view !== 'settings'">
         <Button
           id="choose-folder"
-          aria-label="打开文件夹"
-          :title="'打开文件夹 ' + shortcuts.folder"
+          :aria-label="tr('openFolder')"
+          :title="tr('openFolder') + ' ' + shortcuts.folder"
           :disabled="busy"
           variant="ghost"
           size="sm"
           @click="chooseFolder"
         >
           <FolderOpen />
-          <span>打开文件夹</span>
+          <span>{{ tr('openFolder') }}</span>
         </Button>
         <template v-if="view === 'files' && hasWorkspace">
           <Button
             variant="ghost"
             size="sm"
             :disabled="busy || !active?.available || !!currentPane.link"
-            :title="'新建文件夹 ' + shortcuts.create"
-            aria-label="新建文件夹"
+            :title="tr('newFolder') + ' ' + shortcuts.create"
+            :aria-label="tr('newFolder')"
             @click="planFileAction('create')"
           >
             <FolderAdd />
-            <span>新建文件夹</span>
+            <span>{{ tr('newFolder') }}</span>
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger as-child>
               <Button
                 variant="ghost"
                 size="sm"
-                aria-label="添加链接"
+                :aria-label="tr('addLink')"
                 :disabled="busy || !active?.available || !!currentPane.link"
               >
                 <Link />
-                <span>添加链接</span>
+                <span>{{ tr('addLink') }}</span>
                 <ArrowDown />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
               <DropdownMenuItem @select="addLink('file')">
                 <Document />
-                链接文件
+                {{ tr('linkFile') }}
               </DropdownMenuItem>
               <DropdownMenuItem @select="addLink('directory')">
                 <Folder />
-                链接文件夹
+                {{ tr('linkFolder') }}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -1483,19 +1555,19 @@ onUnmounted(() => {
             class="catalog-toggle"
             variant="ghost"
             size="sm"
-            :title="'标签库 ' + shortcuts.catalog"
-            aria-label="标签库"
+            :title="tr('tagLibrary') + ' ' + shortcuts.catalog"
+            :aria-label="tr('tagLibrary')"
             :disabled="!active?.available || !!currentPane.link"
             @click="catalogOpen = true"
           >
             <CollectionTag />
-            <span>标签库</span>
+            <span>{{ tr('tagLibrary') }}</span>
           </Button>
           <Button
             variant="ghost"
             size="sm"
-            aria-label="AI 分析"
-            :title="'AI 分析 ' + shortcuts.analyze"
+            :aria-label="tr('aiAnalysis')"
+            :title="tr('aiAnalysis') + ' ' + shortcuts.analyze"
             :disabled="
               busy ||
               !!currentPane.link ||
@@ -1505,15 +1577,15 @@ onUnmounted(() => {
             @click="startAnalysis(focused)"
           >
             <MagicStick />
-            <span>AI 分析</span>
+            <span>{{ tr('aiAnalysis') }}</span>
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger as-child>
               <Button
                 size="icon-sm"
                 variant="ghost"
-                aria-label="更多空间操作"
-                title="更多空间操作"
+                :aria-label="tr('moreWorkspaceActions')"
+                :title="tr('moreWorkspaceActions')"
                 :disabled="busy || !active?.available"
               >
                 <MoreFilled />
@@ -1522,62 +1594,63 @@ onUnmounted(() => {
             <DropdownMenuContent align="start">
               <DropdownMenuItem @select="fileCommand('trash')">
                 <Delete />
-                回收区
+                {{ tr('trash') }}
               </DropdownMenuItem>
               <DropdownMenuItem @select="fileCommand('scan')">
                 <Refresh />
-                重扫空间
+                {{ tr('rescanWorkspace') }}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem @select="fileCommand('forget')">从列表移除</DropdownMenuItem>
+              <DropdownMenuItem @select="fileCommand('forget')">{{ tr('removeFromList') }}</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           <div class="ml-auto flex gap-2 items-center">
-            <CheckField v-model="across">跨空间搜索</CheckField>
-            <div class="segments" role="group" aria-label="显示方式">
+            <ColumnMenu v-if="layout === 'list'" :fields="columnFields" />
+            <CheckField v-model="across">{{ tr('searchAllWorkspaces') }}</CheckField>
+            <div class="segments" role="group" :aria-label="tr('viewAs')">
               <button
-                v-for="item in ['列表', '网格']"
+                v-for="item in ['list', 'grid'] as const"
                 :key="item"
-                :aria-label="item"
-                :title="item"
+                :aria-label="item === 'list' ? tr('list') : tr('grid')"
+                :title="item === 'list' ? tr('list') : tr('grid')"
                 :aria-pressed="layout === item"
                 @click="layout = item"
               >
-                <component :is="item === '列表' ? List : Grid" />
+                <component :is="item === 'list' ? List : Grid" />
               </button>
             </div>
             <Button
               class="dual-toggle"
-              :title="'双栏 ' + shortcuts.dual"
+              :title="tr('dualPane') + ' ' + shortcuts.dual"
               variant="ghost"
               size="sm"
-              aria-label="双栏"
+              :aria-label="tr('dualPane')"
               :aria-pressed="dual"
               @click="toggleDual"
             >
               <Columns2 />
-              <span>双栏</span>
+              <span>{{ tr('dualPane') }}</span>
             </Button>
           </div>
         </template>
         <Choice
           v-if="view !== 'files' && view !== 'workspaces'"
           class="workspace-picker"
-          aria-label="工作空间"
-          placeholder="选择工作空间"
+          :aria-label="tr('workspaces')"
+          :placeholder="tr('selectWorkspace')"
           :model-value="workspaceId"
           :disabled="busy || !spaces.length"
           menu-class="workspace-options"
           @update:model-value="switchSpace($event)"
         >
           <SelectItem v-for="space in spaces" :key="space.id" :value="space.id">
-            {{ space.name }}{{ space.available ? '' : '（离线）' }}
+            {{ space.name }}{{ space.available ? '' : tr('offlineSuffix') }}
           </SelectItem>
         </Choice>
       </header>
       <ResizablePanelGroup v-show="view === 'files'" direction="vertical" class="file-layout">
         <ResizablePanel :min-size="30" :order="1">
-          <section class="file-view" aria-label="文件浏览" :aria-busy="busy">
+          <section class="file-view" :aria-label="tr('browseFiles')" :aria-busy="busy">
             <template v-if="hasWorkspace">
               <ResizablePanelGroup :key="dual ? 'dual' : 'single'" direction="horizontal" class="file-panes">
                 <template v-for="(side, index) in visibleSides" :key="side">
@@ -1599,21 +1672,23 @@ onUnmounted(() => {
                         <Choice
                           class="workspace-picker"
                           menu-class="workspace-options"
-                          :aria-label="dual ? labels[side] + '工作空间' : '工作空间'"
-                          placeholder="选择工作空间"
+                          :aria-label="
+                            dual ? (side === 'left' ? tr('leftWorkspace') : tr('rightWorkspace')) : tr('workspaces')
+                          "
+                          :placeholder="tr('selectWorkspace')"
                           :model-value="paneSpaceId(side) || undefined"
                           :disabled="busy"
                           @update:model-value="switchSpace(String($event), side)"
                         >
                           <SelectItem v-for="space in spaces" :key="space.id" :value="space.id">
-                            {{ space.available ? space.name : space.name + '（离线）' }}
+                            {{ space.available ? space.name : space.name + tr('offlineSuffix') }}
                           </SelectItem>
                         </Choice>
                       </div>
                       <EmptyState
                         v-if="!panes[side].space?.available"
                         class="pane-empty"
-                        :description="panes[side].space ? '工作空间离线' : '选择工作空间开始浏览'"
+                        :description="panes[side].space ? tr('workspaceOffline') : tr('selectAWorkspaceToBrowse')"
                       >
                         <div class="flex items-center flex-wrap gap-2" v-if="panes[side].space">
                           <Button
@@ -1624,7 +1699,7 @@ onUnmounted(() => {
                             @click="run(() => refreshWorkspaceStatus(true))"
                           >
                             <Refresh />
-                            刷新状态
+                            {{ tr('refreshStatus') }}
                           </Button>
                           <Button
                             type="button"
@@ -1634,7 +1709,7 @@ onUnmounted(() => {
                             @click="locateWorkspace(paneSpaceId(side))"
                           >
                             <Folder />
-                            重新定位
+                            {{ tr('locateFolder') }}
                           </Button>
                         </div>
                       </EmptyState>
@@ -1698,8 +1773,8 @@ onUnmounted(() => {
                             type="button"
                             size="icon-sm"
                             variant="ghost"
-                            aria-label="上一级"
-                            title="上一级"
+                            :aria-label="tr('upOneLevel')"
+                            :title="tr('upOneLevel')"
                             :disabled="busy || (!panes[side].directory && !panes[side].link)"
                             @click="goUp(side)"
                           >
@@ -1709,7 +1784,7 @@ onUnmounted(() => {
                         <Notice
                           v-if="panes[side].link?.offline"
                           tone="info"
-                          title="原目录不可用，正在浏览本机保存的结构。"
+                          :title="tr('sourceUnavailableShowingALocallySaved')"
                         />
                         <div class="pane-controls">
                           <Button
@@ -1717,7 +1792,7 @@ onUnmounted(() => {
                             class="max-w-36"
                             variant="secondary"
                             size="xs"
-                            title="清除筛选"
+                            :title="tr('clearFilters')"
                             @click="
                               panes[side].query = '';
                               goToPage(side)
@@ -1730,8 +1805,8 @@ onUnmounted(() => {
                             type="button"
                             size="icon-sm"
                             variant="ghost"
-                            aria-label="刷新"
-                            :title="'刷新 ' + shortcuts.refresh"
+                            :aria-label="tr('refresh')"
+                            :title="tr('refresh') + ' ' + shortcuts.refresh"
                             :disabled="busy"
                             @click="goToPage(side, panes[side].page)"
                           >
@@ -1741,8 +1816,8 @@ onUnmounted(() => {
                             type="button"
                             size="icon-sm"
                             variant="ghost"
-                            aria-label="条目详情"
-                            title="条目详情"
+                            :aria-label="tr('itemDetails')"
+                            :title="tr('itemDetails')"
                             :disabled="busy || !panes[side].selected"
                             @click="inspect(side)"
                           >
@@ -1754,8 +1829,8 @@ onUnmounted(() => {
                             size="icon-sm"
                             variant="ghost"
                             v-if="dual"
-                            aria-label="复制到另一栏"
-                            title="复制到另一栏"
+                            :aria-label="tr('copyToOtherPane')"
+                            :title="tr('copyToOtherPane')"
                             :disabled="
                               busy ||
                               !panes[otherSide(side)].space?.available ||
@@ -1779,12 +1854,14 @@ onUnmounted(() => {
                           <EmptyState
                             v-if="!panes[side].entries.length"
                             class="min-h-full"
-                            :description="panes[side].appliedQuery ? '没有匹配的文件' : '此文件夹为空'"
+                            :description="
+                              panes[side].appliedQuery ? tr('noMatchingFiles') : tr('thisFolderIsEmpty')
+                            "
                           />
                           <EntryCollection
                             v-else
                             :entries="panes[side].entries"
-                            :grid="layout === '网格'"
+                            :grid="layout === 'grid'"
                             :compact="appearance.compact"
                           >
                             <template #default="{ row }">
@@ -1801,7 +1878,7 @@ onUnmounted(() => {
                                 <div class="mark-slot" @click.stop @dblclick.stop>
                                   <Checkbox
                                     v-if="row.externalPath === undefined && inWorkspace(row, side)"
-                                    :aria-label="'选择 ' + row.name"
+                                    :aria-label="tr('select') + ' ' + row.name"
                                     :model-value="panes[side].marked.includes(row.id)"
                                     @update:model-value="markEntry(side, row, $event === true)"
                                   />
@@ -1821,10 +1898,10 @@ onUnmounted(() => {
                                 >
                                   <FileGlyph
                                     :name="row.name"
-                                    :kind="entryKind(row)"
+                                    :kind="row.directory ? 'directory' : row.kind"
                                     :workspace="paneSpaceId(side)"
                                     :entry-id="row.id"
-                                    :revision="row.revision"
+                                    :revision="row.modifiedAt ?? row.revision"
                                     :preview="
                                       !row.workspaceName &&
                                       row.externalPath === undefined &&
@@ -1837,30 +1914,39 @@ onUnmounted(() => {
                                       v-if="row.workspaceName || row.contentState === 'notDownloaded'"
                                       class="block truncate text-muted-foreground"
                                     >
-                                      {{ row.workspaceName || '未下载正文' }}
+                                      {{ row.workspaceName || tr('contentNotDownloaded') }}
                                     </small>
                                   </span>
                                 </button>
-                                <div class="file-tags">
+                                <template v-for="id in layout === 'list' ? columns : (['tags'] as const)" :key="id">
+                                  <div v-if="id === 'tags'" class="file-tags" data-column="tags">
+                                    <span
+                                      v-for="value in row.tags.slice(0, 2)"
+                                      :key="value"
+                                      :title="value"
+                                      class="tag-pill"
+                                      :style="{ '--tag': tagColor(value) }"
+                                    >
+                                      {{ value }}
+                                    </span>
+                                    <small v-if="row.tags.length > 2">+{{ row.tags.length - 2 }}</small>
+                                  </div>
                                   <span
-                                    v-for="value in row.tags.slice(0, 2)"
-                                    :key="value"
-                                    :title="value"
-                                    class="tag-pill"
-                                    :style="{ '--tag': tagColor(value) }"
+                                    v-else
+                                    class="entry-type"
+                                    :data-column="id"
+                                    :title="columnText(row, id, entryKind(row))"
                                   >
-                                    {{ value }}
+                                    {{ columnText(row, id, entryKind(row)) }}
                                   </span>
-                                  <small v-if="row.tags.length > 2">+{{ row.tags.length - 2 }}</small>
-                                </div>
-                                <span class="entry-type">{{ entryKind(row) }}</span>
+                                </template>
                               </div>
                             </template>
                           </EntryCollection>
                         </div>
                         <div class="pane-footer">
                           <span class="text-primary" v-if="panes[side].marked.length">
-                            已选 {{ panes[side].marked.length }} 项
+                            {{ tr('selectedItems', { count: panes[side].marked.length }) }}
                           </span>
                           <Pager
                             :page="panes[side].page"
@@ -1879,11 +1965,11 @@ onUnmounted(() => {
             <EmptyState
               v-else
               class="welcome"
-              :description="active ? '工作空间暂不可用' : '选择一个文件夹作为工作空间'"
+              :description="active ? tr('workspaceUnavailable') : tr('chooseAFolderToUseAs')"
             >
               <Button :disabled="busy" @click="chooseFolder">
                 <FolderOpen />
-                打开本地文件夹
+                {{ tr('openLocalFolder') }}
               </Button>
             </EmptyState>
           </section>
@@ -1903,24 +1989,24 @@ onUnmounted(() => {
           <!-- Detail contents are part of the file view's vertical splitter. -->
           <section
             class="entry-panel"
-            aria-label="条目详情"
+            :aria-label="tr('itemDetails')"
             @pointerdown="focused = detailSide"
             @focusin="focused = detailSide"
           >
             <div class="entry-panel-heading">
-              <strong>条目详情</strong>
+              <strong>{{ tr('itemDetails') }}</strong>
               <Button
                 type="button"
                 size="icon-sm"
                 variant="ghost"
-                aria-label="关闭底部面板"
-                title="关闭底部面板"
+                :aria-label="tr('closeBottomPanel')"
+                :title="tr('closeBottomPanel')"
                 @click="detailsOpen = false"
               >
                 <Close />
               </Button>
             </div>
-            <EmptyState v-if="!detail" description="选择文件查看详情" />
+            <EmptyState v-if="!detail" :description="tr('selectAFileToViewDetails')" />
             <div v-else class="overflow-auto entry-panel-scroll">
               <div class="details">
                 <div class="flex items-center flex-wrap gap-2 detail-header">
@@ -1935,7 +2021,7 @@ onUnmounted(() => {
                     :disabled="busy || !!panes[detailSide].link?.offline"
                     @click="openEntry(detailSide, detail)"
                   >
-                    打开
+                    {{ tr('open') }}
                   </Button>
                   <template v-if="detail.externalPath === undefined">
                     <Button
@@ -1945,7 +2031,7 @@ onUnmounted(() => {
                       :disabled="busy"
                       @click="planFileAction('rename')"
                     >
-                      重命名
+                      {{ tr('rename') }}
                     </Button>
                     <Button
                       type="button"
@@ -1954,7 +2040,7 @@ onUnmounted(() => {
                       :disabled="busy"
                       @click="planFileAction('copy')"
                     >
-                      复制
+                      {{ tr('copy') }}
                     </Button>
                     <Button
                       class="text-destructive"
@@ -1964,7 +2050,7 @@ onUnmounted(() => {
                       :disabled="busy || !copyable(detail)"
                       @click="recycleEntries(detailSide, [detail])"
                     >
-                      移到回收区
+                      {{ tr('moveToTrash') }}
                     </Button>
                     <template v-if="detail.kind === 'link'">
                       <Button
@@ -1974,7 +2060,7 @@ onUnmounted(() => {
                         :disabled="busy"
                         @click="addLink('file', true)"
                       >
-                        绑定文件
+                        {{ tr('bindFile') }}
                       </Button>
                       <Button
                         type="button"
@@ -1983,14 +2069,14 @@ onUnmounted(() => {
                         :disabled="busy"
                         @click="addLink('directory', true)"
                       >
-                        绑定文件夹
+                        {{ tr('bindFolder') }}
                       </Button>
                     </template>
                   </template>
                 </div>
                 <Notice
                   v-if="detail.contentState === 'notDownloaded'"
-                  title="仅有元数据，可在设备面板下载正文。"
+                  :title="tr('onlyMetadataIsAvailableDownloadThe')"
                   tone="info"
                 />
                 <FilePreview
@@ -2011,7 +2097,7 @@ onUnmounted(() => {
                   compact
                 />
                 <template v-if="detail.externalPath === undefined">
-                  <SectionPanel heading="标签">
+                  <SectionPanel :heading="tr('tags')">
                     <div v-if="detail.tags.length" class="flex items-center flex-wrap gap-2 detail-tags">
                       <Badge
                         variant="secondary"
@@ -2021,15 +2107,22 @@ onUnmounted(() => {
                         @dragstart="$event.dataTransfer?.setData(tagMime, value)"
                       >
                         {{ value }}
-                        <button :aria-label="'移除标签 ' + value" @click="bulk({ tag: value, remove: true })">
+                        <button
+                          :aria-label="tr('removeTag') + ' ' + value"
+                          @click="bulk({ tag: value, remove: true })"
+                        >
                           <Close class="size-3" />
                         </button>
                       </Badge>
                     </div>
                     <form class="detail-tag-form" @submit.prevent="addTag">
-                      <Input v-model="tag" aria-label="新标签" placeholder="输入标签，逗号分隔" />
+                      <Input
+                        v-model="tag"
+                        :aria-label="tr('newTags')"
+                        :placeholder="tr('enterTagsSeparatedByCommas')"
+                      />
                       <Button type="submit" size="sm" variant="outline" :disabled="busy || !tag.trim()">
-                        添加
+                        {{ tr('add') }}
                       </Button>
                       <Button
                         type="button"
@@ -2039,11 +2132,11 @@ onUnmounted(() => {
                         :disabled="busy"
                         @click="bulk({ clear: true })"
                       >
-                        清空
+                        {{ tr('clear') }}
                       </Button>
                     </form>
                   </SectionPanel>
-                  <SectionPanel heading="自定义字段">
+                  <SectionPanel :heading="tr('customFields')">
                     <dl class="facts" v-if="Object.keys(detail.fields).length">
                       <div v-for="(value, name) in detail.fields" :key="name">
                         <dt>{{ String(name) }}</dt>
@@ -2053,13 +2146,13 @@ onUnmounted(() => {
                     <form class="entry-field-form" @submit.prevent="saveField">
                       <div class="entry-field-inputs">
                         <div class="field">
-                          <span class="field-label">字段名称</span>
+                          <span class="field-label">{{ tr('fieldName') }}</span>
                           <div class="field-control">
                             <Input
                               v-model="fieldName"
                               list="defined-fields"
-                              aria-label="字段名称"
-                              placeholder="选择或输入"
+                              :aria-label="tr('fieldName')"
+                              :placeholder="tr('selectOrEnter')"
                             />
                             <datalist id="defined-fields">
                               <option
@@ -2071,15 +2164,19 @@ onUnmounted(() => {
                           </div>
                         </div>
                         <div class="field">
-                          <span class="field-label">字段值</span>
+                          <span class="field-label">{{ tr('fieldValue') }}</span>
                           <div class="field-control">
-                            <Input v-model="fieldValue" aria-label="字段值" placeholder="输入值" />
+                            <Input
+                              v-model="fieldValue"
+                              :aria-label="tr('fieldValue')"
+                              :placeholder="tr('enterAValue')"
+                            />
                           </div>
                         </div>
                       </div>
                       <div class="flex items-center flex-wrap gap-2 field-buttons">
                         <Button type="submit" size="sm" variant="outline" :disabled="busy || !fieldName">
-                          保存字段
+                          {{ tr('saveField') }}
                         </Button>
                         <Button
                           class="text-primary"
@@ -2089,7 +2186,7 @@ onUnmounted(() => {
                           :disabled="busy"
                           @click="bulk({ field: '状态', value: '完成' })"
                         >
-                          标记完成
+                          {{ tr('markComplete') }}
                         </Button>
                         <Button
                           type="button"
@@ -2102,7 +2199,7 @@ onUnmounted(() => {
                             lastEdit = null
                           "
                         >
-                          撤销上次修改
+                          {{ tr('undoLastChange') }}
                         </Button>
                       </div>
                     </form>
@@ -2129,7 +2226,7 @@ onUnmounted(() => {
         <HardDrive class="size-3.5" />
         <span id="active-folder" class="truncate" :title="active.path">{{ active.path }}</span>
         <span class="ml-auto shrink-0">
-          {{ dual ? labels[focused] + ' · ' : '' }}{{ active.available ? '在线' : '离线' }}
+          {{ dual ? labels[focused] + ' · ' : '' }}{{ active.available ? tr('online') : tr('offline') }}
         </span>
       </footer>
 
@@ -2160,7 +2257,7 @@ onUnmounted(() => {
           @changed="requestReload"
           @completed="jobCompleted"
         />
-        <EmptyState v-else description="打开工作空间后可以查看后台任务" />
+        <EmptyState v-else :description="tr('openAWorkspaceToViewBackground')" />
       </div>
       <div v-if="view === 'settings'" class="overflow-auto tool-view">
         <SettingsView
@@ -2182,7 +2279,12 @@ onUnmounted(() => {
           tabindex="-1"
         />
       </DropdownMenuTrigger>
-      <DropdownMenuContent class="file-context-menu" align="start" aria-label="文件操作" @close-auto-focus.prevent>
+      <DropdownMenuContent
+        class="file-context-menu"
+        align="start"
+        :aria-label="tr('fileActions')"
+        @close-auto-focus.prevent
+      >
         <DropdownMenuItem
           v-if="context?.entry"
           data-file-command="open"
@@ -2194,12 +2296,12 @@ onUnmounted(() => {
           @select="contextCommand('open')"
         >
           <Folder />
-          打开
+          {{ tr('open') }}
         </DropdownMenuItem>
         <template v-if="context?.entry && context.entry.externalPath === undefined">
           <DropdownMenuItem data-file-command="details" @select="contextCommand('details')">
             <View />
-            查看详情
+            {{ tr('viewDetails') }}
             <DropdownMenuShortcut>{{ shortcuts.details }}</DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -2208,7 +2310,7 @@ onUnmounted(() => {
             @select="contextCommand('analyze')"
           >
             <MagicStick />
-            AI 分析
+            {{ tr('aiAnalysis') }}
             <DropdownMenuShortcut>{{ shortcuts.analyze }}</DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -2217,7 +2319,7 @@ onUnmounted(() => {
             @select="contextCommand('cut')"
           >
             <Scissor />
-            剪切
+            {{ tr('cut') }}
             <DropdownMenuShortcut>{{ shortcuts.cut }}</DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -2226,7 +2328,7 @@ onUnmounted(() => {
             @select="contextCommand('copy')"
           >
             <CopyDocument />
-            复制
+            {{ tr('copy') }}
             <DropdownMenuShortcut>{{ shortcuts.copy }}</DropdownMenuShortcut>
           </DropdownMenuItem>
         </template>
@@ -2237,7 +2339,7 @@ onUnmounted(() => {
           @select="contextCommand('paste')"
         >
           <Document />
-          粘贴
+          {{ tr('paste') }}
           <DropdownMenuShortcut>{{ shortcuts.paste }}</DropdownMenuShortcut>
         </DropdownMenuItem>
         <template v-if="context?.entry && context.entry.externalPath === undefined">
@@ -2247,7 +2349,7 @@ onUnmounted(() => {
             @select="contextCommand('rename')"
           >
             <Edit />
-            重命名
+            {{ tr('rename') }}
             <DropdownMenuShortcut>{{ shortcuts.rename }}</DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -2256,7 +2358,7 @@ onUnmounted(() => {
             @select="contextCommand('move')"
           >
             <Folder />
-            移动到文件夹
+            {{ tr('moveToFolder') }}
           </DropdownMenuItem>
           <DropdownMenuItem
             data-file-command="recycle"
@@ -2264,7 +2366,7 @@ onUnmounted(() => {
             @select="contextCommand('recycle')"
           >
             <Delete />
-            删除
+            {{ tr('delete') }}
             <DropdownMenuShortcut>{{ shortcuts.recycle }}</DropdownMenuShortcut>
           </DropdownMenuItem>
         </template>
@@ -2274,9 +2376,9 @@ onUnmounted(() => {
       <div class="flex items-center justify-between pb-3">
         <h2 class="flex gap-2 items-center">
           <CollectionTag class="size-4 text-primary" />
-          标签库
+          {{ tr('tagLibrary') }}
         </h2>
-        <Button variant="ghost" size="icon-sm" aria-label="关闭标签库" @click="catalogOpen = false">
+        <Button variant="ghost" size="icon-sm" :aria-label="tr('closeTagLibrary')" @click="catalogOpen = false">
           <Close />
         </Button>
       </div>
@@ -2294,7 +2396,7 @@ onUnmounted(() => {
     </aside>
     <Toaster position="bottom-right" :theme="dark ? 'dark' : 'light'" close-button />
     <ConfirmDialog />
-    <Modal v-model="analysisOpen" title="AI 分析" width="min(92vw, 760px)">
+    <Modal v-model="analysisOpen" :title="tr('aiAnalysis')" width="min(92vw, 760px)">
       <div class="overflow-auto" v-if="analysisOpen && analysisTarget" style="max-height: 65vh">
         <AiPanel
           :workspace-id="workspaceId"
@@ -2311,35 +2413,45 @@ onUnmounted(() => {
     <Modal v-model="operationOpen" :title="fileActionLabels[fileAction]" width="min(92vw, 480px)">
       <form @submit.prevent="submitFileAction">
         <div class="field" v-if="fileAction === 'rename'">
-          <span class="field-label">新名称</span>
+          <span class="field-label">{{ tr('newName') }}</span>
           <div class="field-control">
-            <Input v-model="destination" aria-label="新名称" />
+            <Input v-model="destination" :aria-label="tr('newName')" />
           </div>
         </div>
         <div class="field" v-else-if="fileAction === 'move'">
-          <span class="field-label">目标文件夹</span>
+          <span class="field-label">{{ tr('destinationFolder') }}</span>
           <div class="field-control">
-            <Input v-model="destination" aria-label="目标文件夹" placeholder="留空表示工作空间根目录" />
+            <Input
+              v-model="destination"
+              :aria-label="tr('destinationFolder')"
+              :placeholder="tr('leaveBlankForTheWorkspaceRoot')"
+            />
           </div>
         </div>
         <div class="field" v-else>
-          <span class="field-label">空间内目标路径</span>
-          <div class="field-control"><Input v-model="destination" aria-label="空间内目标路径" /></div>
+          <span class="field-label">{{ tr('destinationInWorkspace') }}</span>
+          <div class="field-control">
+            <Input v-model="destination" :aria-label="tr('destinationInWorkspace')" />
+          </div>
         </div>
         <div class="flex items-center flex-wrap gap-2">
-          <Button type="submit" size="sm" variant="default" :disabled="busy || !validDestination">确认</Button>
-          <Button type="button" size="sm" variant="outline" @click="operationOpen = false">取消</Button>
+          <Button type="submit" size="sm" variant="default" :disabled="busy || !validDestination">
+            {{ tr('confirm') }}
+          </Button>
+          <Button type="button" size="sm" variant="outline" @click="operationOpen = false">
+            {{ tr('cancel') }}
+          </Button>
         </div>
       </form>
     </Modal>
-    <Modal v-model="trashOpen" title="回收区" width="min(92vw, 680px)">
-      <EmptyState v-if="!trash.length" description="回收区为空" />
+    <Modal v-model="trashOpen" :title="tr('trash')" width="min(92vw, 680px)">
+      <EmptyState v-if="!trash.length" :description="tr('trashIsEmpty')" />
       <ul v-else class="divide-y max-h-96 overflow-auto">
         <li v-for="row in trash" :key="row.id" class="flex gap-3 items-center py-2">
           <span class="truncate mr-auto" :title="row.path">{{ row.path }}</span>
-          <Button variant="ghost" :disabled="busy" @click="manage('restore', '', row)">还原</Button>
+          <Button variant="ghost" :disabled="busy" @click="manage('restore', '', row)">{{ tr('restore') }}</Button>
           <Button variant="ghost" class="text-destructive" :disabled="busy" @click="purgeEntry(row)">
-            永久删除
+            {{ tr('deletePermanently') }}
           </Button>
         </li>
       </ul>

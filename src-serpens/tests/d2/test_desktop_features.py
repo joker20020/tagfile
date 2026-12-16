@@ -217,5 +217,5 @@ def test_virtual_files_grid_and_compact_rows(mode, tmp_path, windows_host):
         wait("document.querySelector('.pane-list .file-entry')?.offsetHeight === 31")
         main.evaluate("""document.querySelector('button[aria-label="网格"]').click(); null""")
         wait("document.querySelectorAll('[data-pane=left] .pane-grid .entry-button').length === 98")
-        assert main.evaluate("localStorage.getItem('tagfile-layout') === '网格'")
+        assert main.evaluate("localStorage.getItem('tagfile-layout') === 'grid'")
         assert main.evaluate("JSON.parse(localStorage.getItem('tagfile.appearance.v1')).compact")

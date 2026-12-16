@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import Choice from '@/components/desktop/Choice.vue'
 import Notice from '@/components/desktop/Notice.vue'
 import { SelectItem } from '@/components/ui/select'
@@ -161,13 +162,13 @@ function applySelection() {
 <template>
   <div class="geo-picker">
     <span :id="instructionsId" class="text-muted-foreground text-xs geo-instructions">
-      可点选地图、拖动平移或直接输入坐标。地图获得焦点后可用方向键选点。
+      {{ tr('clickTheMapDragToPan') }}
     </span>
     <div class="geo-canvas">
       <div
         class="geo-map"
         role="region"
-        aria-label="地理标签地图"
+        :aria-label="tr('geotagMap')"
         :aria-describedby="instructionsId"
         :tabindex="disabled ? -1 : 0"
         :aria-disabled="disabled || undefined"
@@ -211,25 +212,25 @@ function applySelection() {
         </svg>
       </div>
       <div class="geo-map-toolbar">
-        <div class="flex items-center flex-wrap gap-2" aria-label="缩放地图" role="group">
+        <div class="flex items-center flex-wrap gap-2" :aria-label="tr('mapZoom')" role="group">
           <Button
             type="button"
             size="icon-sm"
             variant="outline"
-            aria-label="缩小地图"
+            :aria-label="tr('zoomOut')"
             :disabled="disabled || zoom <= 1"
             @click="zoomBy(0.5)"
           >
             <Minus />
           </Button>
-          <span class="text-muted-foreground geo-zoom-level" aria-label="地图缩放倍率">
+          <span class="text-muted-foreground geo-zoom-level" :aria-label="tr('zoomLevel')">
             {{ Number(zoom.toFixed(2)) }}×
           </span>
           <Button
             type="button"
             size="icon-sm"
             variant="outline"
-            aria-label="放大地图"
+            :aria-label="tr('zoomIn')"
             :disabled="disabled || zoom >= maxZoom"
             @click="zoomBy(2)"
           >
@@ -243,10 +244,10 @@ function applySelection() {
             @click="view = { ...worldView }"
           >
             <FullScreen />
-            全图
+            {{ tr('fitMap') }}
           </Button>
         </div>
-        <span class="text-muted-foreground text-xs">底图 Natural Earth</span>
+        <span class="text-muted-foreground text-xs">{{ tr('mapByNaturalEarth') }}</span>
       </div>
     </div>
 
@@ -254,36 +255,38 @@ function applySelection() {
       <fieldset :disabled="disabled" class="contents">
         <div class="geo-coordinates">
           <div class="field">
-            <span class="field-label">纬度</span>
+            <span class="field-label">{{ tr('latitude') }}</span>
             <div class="field-control">
-              <Input aria-label="纬度"
+              <Input
+                :aria-label="tr('latitude')"
                 v-model="latitude"
                 inputmode="decimal"
-                placeholder="−90 至 90"
+                :placeholder="tr('latitudeRange')"
                 @change="showSelection"
                 @keydown.enter.prevent="showSelection"
               />
             </div>
           </div>
           <div class="field">
-            <span class="field-label">经度</span>
+            <span class="field-label">{{ tr('longitude') }}</span>
             <div class="field-control">
-              <Input aria-label="经度"
+              <Input
+                :aria-label="tr('longitude')"
                 v-model="longitude"
                 inputmode="decimal"
-                placeholder="−180 至 180"
+                :placeholder="tr('longitudeRange')"
                 @change="showSelection"
                 @keydown.enter.prevent="showSelection"
               />
             </div>
           </div>
         </div>
-        <Notice v-if="invalidCoordinates" title="请输入有效的经纬度。" tone="warning" />
+        <Notice v-if="invalidCoordinates" :title="tr('enterValidCoordinates')" tone="warning" />
         <div class="geo-submit">
           <div class="field">
-            <span class="field-label">标签格式</span>
+            <span class="field-label">{{ tr('tagFormat') }}</span>
             <div class="field-control">
-              <Choice v-model="format" aria-label="标签格式">
+              <Choice v-model="format" :aria-label="tr('tagFormat')">
                 <SelectItem value="PlusCode">Plus Code</SelectItem>
                 <SelectItem value="MGRS">MGRS</SelectItem>
               </Choice>
@@ -291,13 +294,17 @@ function applySelection() {
           </div>
           <Button type="submit" size="sm" variant="default" :disabled="!coordinates">
             <Check />
-            应用到所选条目
+            {{ tr('applyToSelection') }}
           </Button>
         </div>
       </fieldset>
     </form>
     <span class="geo-announcement" role="status" aria-atomic="true">
-      {{ coordinates ? `纬度 ${coordinates.latitude}，经度 ${coordinates.longitude}` : '' }}
+      {{
+        coordinates
+          ? tr('latitudeLongitude', { latitude: coordinates.latitude, longitude: coordinates.longitude })
+          : ''
+      }}
     </span>
   </div>
 </template>

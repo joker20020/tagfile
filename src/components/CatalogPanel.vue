@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import SectionPanel from '@/components/desktop/SectionPanel.vue'
 import Choice from '@/components/desktop/Choice.vue'
 import CheckField from '@/components/desktop/CheckField.vue'
@@ -81,10 +82,13 @@ function scheduleFilter(name: string, event: MouseEvent) {
   if (event.detail === 1) filterTimer = window.setTimeout(() => filterTag(name, false), 280)
 }
 onUnmounted(() => window.clearTimeout(filterTimer))
-watch(() => props.directory, () => {
-  window.clearTimeout(filterTimer)
-  filters.value = []
-})
+watch(
+  () => props.directory,
+  () => {
+    window.clearTimeout(filterTimer)
+    filters.value = []
+  },
+)
 function filterTag(name: string, additive: boolean) {
   const items = filters.value
   filters.value = !additive ? [name] : items.includes(name) ? items.filter((t) => t !== name) : [...items, name]
@@ -160,8 +164,8 @@ async function refresh(manual = false) {
     if (path !== props.directory) return
     apply(data)
     directoryCatalog.value = { path, groups: data.locationGroups ?? [] }
-    if (manual) notify('success', '当前目录标签已刷新')
-  }, '无法读取标签库，请重试。')
+    if (manual) notify('success', tr('folderTagsRefreshed'))
+  }, tr('cannotLoadTheTagLibraryTry'))
   if (path === props.directory) loadFailed.value = !loaded && !catalog.value
 }
 
@@ -174,8 +178,8 @@ watch(
 async function save(action: string, values: Record<string, unknown>) {
   await evaluate(
     async () => apply(await request<Catalog>('catalog.update', { action, values })),
-    '无法保存标签库，请检查输入。',
-    '标签库已保存',
+    tr('cannotSaveTheTagLibraryCheck'),
+    tr('tagLibrarySaved'),
   )
 }
 
@@ -276,8 +280,8 @@ async function importLibrary() {
         }),
       )
     },
-    '无法导入标签库，请检查 JSON 格式。',
-    '标签库已导入',
+    tr('cannotImportTheTagLibraryCheck'),
+    tr('tagLibraryImported'),
   )
   if (upload.value) upload.value.value = ''
 }
@@ -286,7 +290,7 @@ async function addSmart(kind = smart.value, value = smartValue.value) {
   await evaluate(async () => {
     const result = await request<{ tag: string }>('catalog.smart', { kind, value })
     emit('tag', result.tag)
-  }, '无法生成智能标签，请检查输入。')
+  }, tr('cannotCreateSmartTagCheckYour'))
 }
 
 function searchAny(group: Group) {
@@ -296,10 +300,10 @@ function searchAny(group: Group) {
 
 function presets() {
   const sets = [
-    ['常用', 'book', 'paper'],
+    [tr('favorites'), 'book', 'paper'],
     ['GTD', 'done', 'next', 'maybe', 'waiting'],
-    ['优先级', 'high', 'medium', 'low'],
-    ['评分', '1star', '2star', '3star', '4star', '5star'],
+    [tr('priority'), 'high', 'medium', 'low'],
+    [tr('rating'), '1star', '2star', '3star', '4star', '5star'],
   ]
   for (const [title, ...tags] of sets) {
     if (!groups.value.some((group) => group.title === title)) {
@@ -317,20 +321,20 @@ function presets() {
 </script>
 
 <template>
-  <section v-if="catalog" class="catalog" aria-label="标签库" :aria-busy="busy">
+  <section v-if="catalog" class="catalog" :aria-label="tr('tagLibrary')" :aria-busy="busy">
     <Tabs v-model="activeTab" class="catalog-tabs">
-      <TabsList class="w-full sticky top-0 z-10" aria-label="标签库功能">
-        <TabsTrigger value="groups">标签分组</TabsTrigger>
-        <TabsTrigger value="directory">目录标签</TabsTrigger>
-        <TabsTrigger value="smart">智能标签</TabsTrigger>
-        <TabsTrigger value="settings">字段与设置</TabsTrigger>
+      <TabsList class="w-full sticky top-0 z-10" :aria-label="tr('tagLibraryTools')">
+        <TabsTrigger value="groups">{{ tr('tagGroups') }}</TabsTrigger>
+        <TabsTrigger value="directory">{{ tr('folderTags') }}</TabsTrigger>
+        <TabsTrigger value="smart">{{ tr('smartTags') }}</TabsTrigger>
+        <TabsTrigger value="settings">{{ tr('fieldsSettings') }}</TabsTrigger>
       </TabsList>
       <TabsContent value="groups">
         <div class="catalog-tab-content">
           <div class="catalog-toolbar">
-            <div class="segments" role="group" aria-label="标签库范围">
-              <button :aria-pressed="!personal" @click="personal = false">工作空间</button>
-              <button :aria-pressed="personal" @click="personal = true">个人标签</button>
+            <div class="segments" role="group" :aria-label="tr('libraryScope')">
+              <button :aria-pressed="!personal" @click="personal = false">{{ tr('workspaces') }}</button>
+              <button :aria-pressed="personal" @click="personal = true">{{ tr('personalTags') }}</button>
             </div>
             <Button
               type="button"
@@ -340,7 +344,7 @@ function presets() {
               @click="editing = !editing"
             >
               <component :is="editing ? Check : Setting" />
-              {{ editing ? '完成编辑' : '管理分组' }}
+              {{ editing ? tr('done') : tr('manageGroups') }}
             </Button>
           </div>
           <Button
@@ -354,10 +358,10 @@ function presets() {
             "
           >
             <Search />
-            查看未标记文件
+            {{ tr('showUntaggedFiles') }}
           </Button>
           <div class="rounded-lg bg-muted p-3 grid gap-2">
-            <p class="text-xs text-muted-foreground">单击筛选，Ctrl + 单击组合标签，双击应用到所选条目</p>
+            <p class="text-xs text-muted-foreground">{{ tr('clickToFilterCtrlClickTo') }}</p>
             <div v-if="filters.length" class="flex flex-wrap gap-1">
               <Button
                 class="text-primary"
@@ -379,28 +383,33 @@ function presets() {
                   emit('query', '')
                 "
               >
-                清空筛选
+                {{ tr('clearAllFilters') }}
               </Button>
             </div>
           </div>
           <SectionPanel v-if="editing">
             <div class="library-card-body">
               <form class="catalog-inline-form" @submit.prevent="addGroup">
-                <Input v-model="groupName" aria-label="新标签组" placeholder="标签组名称" required />
+                <Input
+                  v-model="groupName"
+                  :aria-label="tr('newTagGroup')"
+                  :placeholder="tr('tagGroupName')"
+                  required
+                />
                 <Button type="submit" size="sm" variant="default" :disabled="busy || !groupName.trim()">
                   <Plus />
-                  创建组
+                  {{ tr('createGroup') }}
                 </Button>
               </form>
               <div class="flex items-center flex-wrap gap-2">
                 <Button type="button" size="sm" variant="outline" @click="presets">
                   <CollectionTag />
-                  添加预设标签组
+                  {{ tr('addPresetGroup') }}
                 </Button>
               </div>
             </div>
           </SectionPanel>
-          <EmptyState v-if="!groups.length" class="catalog-empty" description="此标签库暂无分组" />
+          <EmptyState v-if="!groups.length" class="catalog-empty" :description="tr('noGroupsInThisLibrary')" />
           <Accordion type="multiple" v-else v-model="expandedGroups" class="library-groups">
             <Disclosure v-for="(group, i) in groups" :key="groupKey(group, i)" :value="groupKey(group, i)">
               <template #title>
@@ -425,7 +434,7 @@ function presets() {
                     v-for="(item, index) in group.children"
                     :key="item.title"
                     class="catalog-tag"
-                    :title="[item.description || item.title, '双击应用到所选条目'].join('\n')"
+                    :title="[item.description || item.title, tr('doubleClickToApplyToSelected')].join('\n')"
                     draggable="true"
                     :style="{
                       backgroundColor: item.color || group.color || defaultColor,
@@ -442,7 +451,7 @@ function presets() {
                     {{ item.title }}
                   </Button>
                 </div>
-                <span class="text-muted-foreground text-xs" v-else>此分组没有标签</span>
+                <span class="text-muted-foreground text-xs" v-else>{{ tr('noTagsInThisGroup') }}</span>
                 <Button
                   class="text-primary"
                   type="button"
@@ -452,25 +461,25 @@ function presets() {
                   @click="searchAny(group)"
                 >
                   <Search />
-                  匹配本组标签
+                  {{ tr('matchTagsInThisGroup') }}
                 </Button>
 
                 <div v-if="editing" class="group-editor">
                   <form @submit.prevent class="catalog-form">
                     <div class="field">
-                      <span class="field-label">分组名称</span>
+                      <span class="field-label">{{ tr('groupName') }}</span>
                       <div class="field-control">
-                        <Input v-model="group.title" aria-label="标签组名称" @change="saveGroups" />
+                        <Input v-model="group.title" :aria-label="tr('tagGroupName')" @change="saveGroups" />
                       </div>
                     </div>
                     <div class="flex items-center flex-wrap gap-2">
                       <div class="field">
-                        <span class="field-label">组默认背景</span>
+                        <span class="field-label">{{ tr('groupBackground') }}</span>
                         <div class="field-control">
                           <input
                             type="color"
                             :value="group.color || defaultColor"
-                            aria-label="组默认背景"
+                            :aria-label="tr('groupBackground')"
                             @change="
                               group.color = ($event.target as HTMLInputElement).value;
                               saveGroups()
@@ -479,12 +488,12 @@ function presets() {
                         </div>
                       </div>
                       <div class="field">
-                        <span class="field-label">组默认文字</span>
+                        <span class="field-label">{{ tr('groupTextColor') }}</span>
                         <div class="field-control">
                           <input
                             type="color"
                             :value="group.textcolor || defaultTextColor"
-                            aria-label="组默认文字"
+                            :aria-label="tr('groupTextColor')"
                             @change="
                               group.textcolor = ($event.target as HTMLInputElement).value;
                               saveGroups()
@@ -502,7 +511,7 @@ function presets() {
                       :disabled="i === 0"
                       @click="move(groups, i, -1)"
                     >
-                      上移
+                      {{ tr('moveUp') }}
                     </Button>
                     <Button
                       type="button"
@@ -511,7 +520,7 @@ function presets() {
                       :disabled="i === groups.length - 1"
                       @click="move(groups, i, 1)"
                     >
-                      下移
+                      {{ tr('moveDown') }}
                     </Button>
                     <Button
                       class="text-destructive"
@@ -524,7 +533,7 @@ function presets() {
                       "
                     >
                       <Delete />
-                      删除组
+                      {{ tr('deleteGroup') }}
                     </Button>
                   </div>
                   <Accordion type="multiple" v-if="group.children.length" class="tag-editors">
@@ -538,25 +547,29 @@ function presets() {
                       <div class="library-card-body">
                         <form @submit.prevent class="catalog-form">
                           <div class="field">
-                            <span class="field-label">标签名称</span>
+                            <span class="field-label">{{ tr('tagName') }}</span>
                             <div class="field-control">
-                              <Input v-model="item.title" aria-label="标签名称" @change="saveGroups" />
+                              <Input v-model="item.title" :aria-label="tr('tagName')" @change="saveGroups" />
                             </div>
                           </div>
                           <div class="field">
-                            <span class="field-label">说明</span>
+                            <span class="field-label">{{ tr('notes') }}</span>
                             <div class="field-control">
-                              <Input v-model="item.description" aria-label="标签说明" @change="saveGroups" />
+                              <Input
+                                v-model="item.description"
+                                :aria-label="tr('tagDescription')"
+                                @change="saveGroups"
+                              />
                             </div>
                           </div>
                           <div class="flex items-center flex-wrap gap-2">
                             <div class="field">
-                              <span class="field-label">背景</span>
+                              <span class="field-label">{{ tr('background') }}</span>
                               <div class="field-control">
                                 <input
                                   type="color"
                                   :value="item.color || group.color || defaultColor"
-                                  aria-label="标签背景"
+                                  :aria-label="tr('tagBackground')"
                                   @change="
                                     item.color = ($event.target as HTMLInputElement).value;
                                     saveGroups()
@@ -565,12 +578,12 @@ function presets() {
                               </div>
                             </div>
                             <div class="field">
-                              <span class="field-label">文字</span>
+                              <span class="field-label">{{ tr('textColor') }}</span>
                               <div class="field-control">
                                 <input
                                   type="color"
                                   :value="item.textcolor || group.textcolor || defaultTextColor"
-                                  aria-label="标签文字"
+                                  :aria-label="tr('tagText')"
                                   @change="
                                     item.textcolor = ($event.target as HTMLInputElement).value;
                                     saveGroups()
@@ -588,7 +601,7 @@ function presets() {
                             :disabled="position === 0"
                             @click="move(group.children, position, -1)"
                           >
-                            上移
+                            {{ tr('moveUp') }}
                           </Button>
                           <Button
                             type="button"
@@ -597,7 +610,7 @@ function presets() {
                             :disabled="position === group.children.length - 1"
                             @click="move(group.children, position, 1)"
                           >
-                            下移
+                            {{ tr('moveDown') }}
                           </Button>
                           <Button
                             class="text-destructive"
@@ -609,17 +622,21 @@ function presets() {
                               saveGroups()
                             "
                           >
-                            移除
+                            {{ tr('remove') }}
                           </Button>
                         </div>
                       </div>
                     </Disclosure>
                   </Accordion>
                   <form class="catalog-inline-form" @submit.prevent="addTags(group)">
-                    <Input v-model="tagNames" placeholder="逗号隔开多个标签" aria-label="添加标签" />
+                    <Input
+                      v-model="tagNames"
+                      :placeholder="tr('separateTagsWithCommas')"
+                      :aria-label="tr('addTags')"
+                    />
                     <Button type="submit" size="sm" variant="default" :disabled="busy || !tagNames.trim()">
                       <Plus />
-                      添加标签
+                      {{ tr('addTags') }}
                     </Button>
                   </form>
                   <div class="flex items-center flex-wrap gap-2">
@@ -630,7 +647,7 @@ function presets() {
                       :disabled="!usedTags.length"
                       @click="addTags(group, usedTags)"
                     >
-                      收集当前结果标签
+                      {{ tr('collectTagsFromResults') }}
                     </Button>
                     <Button
                       type="button"
@@ -642,7 +659,7 @@ function presets() {
                       "
                     >
                       <Sort />
-                      按名称排序
+                      {{ tr('sortByName') }}
                     </Button>
                   </div>
                 </div>
@@ -656,24 +673,24 @@ function presets() {
         <div class="catalog-tab-content">
           <SectionPanel>
             <div class="library-card-body">
-              <span class="truncate catalog-directory" :title="directory || '工作空间根目录'">
-                {{ directory || '工作空间根目录' }}
+              <span class="truncate catalog-directory" :title="directory || tr('workspaceRoot')">
+                {{ directory || tr('workspaceRoot') }}
               </span>
               <span class="text-muted-foreground text-xs">
-                从当前目录的 TagSpaces 标签组文件
+                {{ tr('readFromThisFolderSTagspaces') }}
                 <code>.ts/tsl.json</code>
-                读取。单击标签可筛选文件。
+                {{ tr('clickATagToFilterFiles') }}
               </span>
               <Button type="button" size="sm" variant="outline" :loading="busy" @click="refresh(true)">
                 <RefreshRight />
-                刷新当前目录标签
+                {{ tr('refreshFolderTags') }}
               </Button>
             </div>
           </SectionPanel>
           <EmptyState
             v-if="!busy && !directoryGroups.length"
             class="catalog-empty"
-            description="当前目录没有可用的 TagSpaces 标签组"
+            :description="tr('noTagspacesGroupsInThisFolder')"
           />
           <SectionPanel v-for="(group, index) in directoryGroups" :key="groupKey(group, index)">
             <div class="location-group">
@@ -700,36 +717,36 @@ function presets() {
         <div class="catalog-tab-content">
           <form class="catalog-form" @submit.prevent="addSmart()">
             <div class="field">
-              <span class="field-label">标签类型</span>
+              <span class="field-label">{{ tr('tagType') }}</span>
               <div class="field-control">
-                <Choice v-model="smart" aria-label="智能标签类型">
-                  <SelectItem value="today">今天</SelectItem>
-                  <SelectItem value="now">现在</SelectItem>
-                  <SelectItem value="yesterday">昨天</SelectItem>
-                  <SelectItem value="tomorrow">明天</SelectItem>
-                  <SelectItem value="month">本月</SelectItem>
-                  <SelectItem value="year">今年</SelectItem>
-                  <SelectItem value="custom">指定日期或时间</SelectItem>
-                  <SelectItem value="range">日期范围</SelectItem>
-                  <SelectItem value="geo">地理坐标</SelectItem>
+                <Choice v-model="smart" :aria-label="tr('smartTagType')">
+                  <SelectItem value="today">{{ tr('today') }}</SelectItem>
+                  <SelectItem value="now">{{ tr('now') }}</SelectItem>
+                  <SelectItem value="yesterday">{{ tr('yesterday') }}</SelectItem>
+                  <SelectItem value="tomorrow">{{ tr('tomorrow') }}</SelectItem>
+                  <SelectItem value="month">{{ tr('thisMonth') }}</SelectItem>
+                  <SelectItem value="year">{{ tr('thisYear') }}</SelectItem>
+                  <SelectItem value="custom">{{ tr('dateOrTime') }}</SelectItem>
+                  <SelectItem value="range">{{ tr('dateRange') }}</SelectItem>
+                  <SelectItem value="geo">{{ tr('coordinates') }}</SelectItem>
                 </Choice>
               </div>
             </div>
             <div class="field" v-if="smart === 'custom'">
-              <span class="field-label">指定日期或时间</span>
+              <span class="field-label">{{ tr('dateOrTime') }}</span>
               <div class="field-control">
-                <Input v-model="smartValue" aria-label="指定日期或时间" placeholder="2026-12-12" />
+                <Input v-model="smartValue" :aria-label="tr('dateOrTime')" placeholder="2026-12-12" />
               </div>
             </div>
             <div class="field" v-if="smart === 'range'">
-              <span class="field-label">日期范围</span>
+              <span class="field-label">{{ tr('dateRange') }}</span>
               <div class="field-control">
-                <Input v-model="smartValue" aria-label="日期范围" placeholder="2026-01/2026-12" />
+                <Input v-model="smartValue" :aria-label="tr('dateRange')" placeholder="2026-01/2026-12" />
               </div>
             </div>
             <Button type="submit" size="sm" variant="default" v-if="smart !== 'geo'" :disabled="busy">
               <Check />
-              应用到所选条目
+              {{ tr('applyToSelection') }}
             </Button>
           </form>
           <GeoPicker v-if="smart === 'geo'" :disabled="busy" @select="(value) => addSmart('geo', value)" />
@@ -751,7 +768,7 @@ function presets() {
               <template #title>
                 <span class="catalog-summary">
                   <span class="glyph"><Setting /></span>
-                  标签存储与偏好
+                  {{ tr('tagStoragePreferences') }}
                 </span>
               </template>
               <div class="library-card-body">
@@ -767,39 +784,42 @@ function presets() {
                   "
                 >
                   <div class="field">
-                    <span class="field-label">存储格式</span>
+                    <span class="field-label">{{ tr('storageFormat') }}</span>
                     <div class="field-control">
-                      <Choice v-model="catalog.mode" aria-label="存储格式">
+                      <Choice v-model="catalog.mode" :aria-label="tr('storageFormat')">
                         <SelectItem value="native">Tagfile</SelectItem>
-                        <SelectItem value="sidecar">伴随文件</SelectItem>
-                        <SelectItem value="filename">文件名</SelectItem>
+                        <SelectItem value="sidecar">{{ tr('sidecar') }}</SelectItem>
+                        <SelectItem value="filename">{{ tr('filename') }}</SelectItem>
                       </Choice>
                     </div>
                   </div>
                   <div class="catalog-form-grid">
                     <div class="field">
-                      <span class="field-label">容器前缀</span>
-                      <div class="field-control"><Input v-model="catalog.prefix" aria-label="标签容器前缀" /></div>
+                      <span class="field-label">{{ tr('containerPrefix') }}</span>
+                      <div class="field-control">
+                        <Input v-model="catalog.prefix" :aria-label="tr('tagContainerPrefix')" />
+                      </div>
                     </div>
                     <div class="field">
-                      <span class="field-label">分隔符</span>
+                      <span class="field-label">{{ tr('separator') }}</span>
                       <div class="field-control">
-                        <Input v-model="catalog.delimiter" maxlength="1" aria-label="标签分隔符" />
+                        <Input v-model="catalog.delimiter" maxlength="1" :aria-label="tr('tagSeparator')" />
                       </div>
                     </div>
                   </div>
                   <div class="field" v-if="directory">
                     <div class="field-control">
-                      <CheckField v-model="locationFormat">仅为当前目录设置格式</CheckField>
+                      <CheckField v-model="locationFormat">{{ tr('applyOnlyToThisFolder') }}</CheckField>
                     </div>
                   </div>
-                  <Button type="submit" size="sm" variant="default">保存格式</Button>
+                  <Button type="submit" size="sm" variant="default">{{ tr('saveFormat') }}</Button>
                 </form>
                 <form @submit.prevent class="catalog-form">
                   <div class="field">
-                    <span class="field-label">自动收集上限</span>
+                    <span class="field-label">{{ tr('autoCollectionLimit') }}</span>
                     <div class="field-control">
-                      <Input aria-label="自动收集上限"
+                      <Input
+                        :aria-label="tr('autoCollectionLimit')"
                         type="number"
                         v-model="catalog.collectMax"
                         :min="0"
@@ -810,17 +830,19 @@ function presets() {
                   </div>
                   <div class="field">
                     <div class="field-control">
-                      <CheckField v-model="dragOrder" @change="savePreferences">启用拖动排序</CheckField>
+                      <CheckField v-model="dragOrder" @change="savePreferences">
+                        {{ tr('dragToReorder') }}
+                      </CheckField>
                     </div>
                   </div>
                   <div class="flex items-center flex-wrap gap-2">
                     <div class="field">
-                      <span class="field-label">默认背景</span>
+                      <span class="field-label">{{ tr('defaultBackground') }}</span>
                       <div class="field-control">
                         <input
                           type="color"
                           :value="defaultColor"
-                          aria-label="默认背景"
+                          :aria-label="tr('defaultBackground')"
                           @change="
                             defaultColor = ($event.target as HTMLInputElement).value;
                             savePreferences()
@@ -829,12 +851,12 @@ function presets() {
                       </div>
                     </div>
                     <div class="field">
-                      <span class="field-label">默认文字</span>
+                      <span class="field-label">{{ tr('defaultTextColor') }}</span>
                       <div class="field-control">
                         <input
                           type="color"
                           :value="defaultTextColor"
-                          aria-label="默认文字"
+                          :aria-label="tr('defaultTextColor')"
                           @change="
                             defaultTextColor = ($event.target as HTMLInputElement).value;
                             savePreferences()
@@ -850,19 +872,19 @@ function presets() {
               <template #title>
                 <span class="catalog-summary">
                   <span class="glyph"><Upload /></span>
-                  导入与导出
+                  {{ tr('importExport') }}
                 </span>
               </template>
               <div class="library-card-body">
-                <div class="segments" role="group" aria-label="导入和导出的标签库">
-                  <button :aria-pressed="!personal" @click="personal = false">工作空间</button>
-                  <button :aria-pressed="personal" @click="personal = true">个人标签</button>
+                <div class="segments" role="group" :aria-label="tr('libraryToImportOrExport')">
+                  <button :aria-pressed="!personal" @click="personal = false">{{ tr('workspaces') }}</button>
+                  <button :aria-pressed="personal" @click="personal = true">{{ tr('personalTags') }}</button>
                 </div>
                 <div class="flex items-center flex-wrap gap-2">
                   <input ref="upload" type="file" hidden accept=".json,application/json" @change="importLibrary" />
                   <Button type="button" size="sm" variant="outline" :disabled="busy" @click="upload?.click()">
                     <Upload />
-                    导入标签库
+                    {{ tr('importTagLibrary') }}
                   </Button>
                   <Button
                     type="button"
@@ -877,10 +899,16 @@ function presets() {
                     "
                   >
                     <Download />
-                    导出标签库 JSON
+                    {{ tr('exportLibraryJson') }}
                   </Button>
                 </div>
-                <Textarea v-if="exported" :model-value="exported" :rows="6" readonly aria-label="标签库 JSON" />
+                <Textarea
+                  v-if="exported"
+                  :model-value="exported"
+                  :rows="6"
+                  readonly
+                  :aria-label="tr('tagLibraryJson')"
+                />
               </div>
             </Disclosure>
           </Accordion>
@@ -888,10 +916,10 @@ function presets() {
       </TabsContent>
     </Tabs>
   </section>
-  <EmptyState v-else-if="loadFailed" class="catalog-empty" description="无法读取标签库">
-    <Button type="button" size="sm" variant="outline" @click="refresh(true)">重试</Button>
+  <EmptyState v-else-if="loadFailed" class="catalog-empty" :description="tr('cannotLoadTagLibrary')">
+    <Button type="button" size="sm" variant="outline" @click="refresh(true)">{{ tr('retry') }}</Button>
   </EmptyState>
-  <Skeleton class="h-24 w-full" v-else role="status" aria-label="正在读取标签库" />
+  <Skeleton class="h-24 w-full" v-else role="status" :aria-label="tr('loadingTagLibrary')" />
 </template>
 
 <style scoped>

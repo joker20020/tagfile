@@ -12,8 +12,8 @@ const props = defineProps<{
   revision: number
 }>()
 const icon = computed(() => {
-  if (props.kind === '文件夹') return Folder
-  if (props.kind === '外部链接') return Link
+  if (props.kind === 'directory') return Folder
+  if (props.kind === 'link') return Link
   if (/\.(png|jpe?g|gif|webp|bmp|avif|ico)$/i.test(props.name)) return FileImage
   if (/\.(webm|mov|mp4|mkv|m4v|ogv)$/i.test(props.name)) return FileVideo
   if (/\.(zip|7z|rar|gz|tar)$/i.test(props.name)) return FileArchive

@@ -6,7 +6,12 @@ Tagfile 是一款面向 Windows 11 x64 的桌面文件管理器。打开任意�
 
 ## 主要功能
 
-当前源码的「设置 → 外观」支持系统、浅色和深色模式。可切换薄荷、鸢尾、暖纸、海蓝、石墨五套配色，或修改强调色和背景色调生成自定义主题。圆角和紧凑布局独立保存。切换预设会保留自定义配色，恢复默认会重置外观。以上变化尚未包含在 v0.3.6 安装包内。
+当前源码的「设置 → 外观」支持系统、浅色和深色模式。可切换薄荷、鸢尾、暖纸、海蓝、石墨五套配色，或修改强调色和背景色调生成自定义主题。圆角和紧凑布局独立保存。切换预设会保留自定义配色，恢复默认会重置外观。
+
+- **界面语言** 在「设置 → 外观」选择简体中文、English 或跟随系统，切换后立即生效。默认使用简体中文。跟随系统时，中文环境使用简体中文，其他环境使用英文。文件名、标签和字段内容保持原文。
+- **文件列表** 在列表视图点击工具栏的「显示列」图标。名称固定显示，默认还显示标签、修改日期、大小和类型。可按需勾选创建日期、所在目录、描述和自定义字段，或点击「恢复默认列」。两栏共用设置，语言和列选择会保存在本机。文件夹不计算总大小，缺失的信息显示为「—」。
+
+上述源码功能尚未包含在 v0.3.6 安装包内。
 
 - **多工作空间**。每个空间对应一个真实文件夹。可独立浏览、搜索和切换，也可主动跨空间查询。左右栏可打开不同空间，跨栏拖放可复制，剪切后在目标栏粘贴可移动。工作空间管理可移除本机登记，文件保留在原处。移动盘断开时标记为离线，重新接入后恢复，盘符变化时可手动重新定位。
 - **标签与搜索**。个人和共享标签库、批量打标、组合查询、日期和地理标签。支持 TagSpaces 文件名标签与 `.ts` 伴随文件，地理标签支持离线地图选点、Plus Code 和 MGRS。
@@ -63,7 +68,7 @@ npm run serpens -- build --mode isolation --format installer
 
 ## 代码与文档
 
-- [`src/`](src/) 包含 Vue 3、TypeScript、shadcn-vue 和 Tailwind CSS 4 前端，由 Vite 构建。页面在 `src/views/`，基础组件在 `src/components/ui/`，桌面交互组件在 `src/components/desktop/`，桥接、主题和消息提示在 `src/services/`，样式和地图数据在 `src/assets/`。
+- [`src/`](src/) 包含 Vue 3、TypeScript、Vue I18n、shadcn-vue 和 Tailwind CSS 4 前端，由 Vite 构建。页面在 `src/views/`，基础组件在 `src/components/ui/`，桌面交互组件在 `src/components/desktop/`，桥接、主题和消息提示在 `src/services/`，样式和地图数据在 `src/assets/`。
 - [`src-serpens/tagfile/`](src-serpens/tagfile/) 包含 Serpens 应用入口、Python 文件管理、SQLite 索引、同步和 AgentScope 集成。
 - [`src-serpens/tests/`](src-serpens/tests/) 包含宿主、业务、协议和可移植性测试。
 - [`deploy/relay/`](deploy/relay/) 包含 WAN 中继的 Docker 部署文件。

@@ -8,7 +8,7 @@ from ..catalog.compat import Sidecar, filename_tags, tagged_name, transfer_sidec
 from ..catalog.schema import Catalog
 from ..catalog.search import matches
 from ..platform.files import open_default, preview_text
-from .files import FileManager
+from .files import FileManager, list_attributes
 from .links import Links
 from .mount import verify_workspace_mount
 from .records import read_json, write_json
@@ -74,7 +74,7 @@ class WorkspaceStore:
                 values[item["id"]] = item
         return values
 
-    def _entry(self, path: Path, metadata: dict[str, dict]) -> dict:
+    def _entry(self, path: Path, metadata: dict[str, dict], *, listing=False) -> dict:
         relative = path.relative_to(self.root).as_posix()
         stat = path.stat()
         filesystem_id = f"{stat.st_dev}:{stat.st_ino}" if stat.st_ino else None
@@ -121,6 +121,7 @@ class WorkspaceStore:
             "sources": {key: value.copy() for key, value in item.get("sources", {}).items()},
             "externalTags": external_tags, "description": description if isinstance(description, str) else "",
             "targetKind": target_kind,
+            **(list_attributes(stat, directory) if listing else {}),
         }
 
     def list_entries(self, directory: str, offset: int, limit: int, query: str = "", *, recursive=False,
@@ -138,7 +139,7 @@ class WorkspaceStore:
                 for path in parent.iterdir():
                     if path.name.casefold() in {".tagfile", ".ts"} or path.is_symlink() or path.is_junction():
                         continue
-                    row = self._entry(path, metadata)
+                    row = self._entry(path, metadata, listing=True)
                     if (term or recursive) and row["directory"]:
                         pending.append(path)
                     if not term or matches(row, query):

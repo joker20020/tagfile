@@ -1,3 +1,4 @@
+import { i18n, t as tr } from './i18n'
 import { createApp } from 'vue'
 import { getCurrentWindow } from '@serpens-app/api/window'
 import { isSerpens } from '@serpens-app/api/core'
@@ -7,9 +8,11 @@ import './assets/app.css'
 
 async function start() {
   const label = isSerpens() ? await getCurrentWindow().label() : 'main'
-  createApp(label === 'tray' ? TrayMenu : App).mount('#app')
+  createApp(label === 'tray' ? TrayMenu : App)
+    .use(i18n)
+    .mount('#app')
 }
 
 void start().catch(() => {
-  document.getElementById('app')!.textContent = '无法连接桌面窗口，请重启 Tagfile。'
+  document.getElementById('app')!.textContent = tr('cannotConnectToTheDesktopWindow')
 })

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import SectionPanel from '@/components/desktop/SectionPanel.vue'
 import Choice from '@/components/desktop/Choice.vue'
 import CheckField from '@/components/desktop/CheckField.vue'
@@ -90,8 +91,18 @@ const directory = ref('')
 const selectedPath = ref('')
 const online = computed(() => !!selected.value?.available && selected.value.path === selectedPath.value)
 const modes = [
-  { label: '局域网', value: 'lan' },
-  { label: '中继', value: 'relay' },
+  {
+    get label() {
+      return tr('lan')
+    },
+    value: 'lan',
+  },
+  {
+    get label() {
+      return tr('relay')
+    },
+    value: 'relay',
+  },
 ] as const
 const relayUrl = ref('')
 const relayToken = ref('')
@@ -114,7 +125,7 @@ async function send<T>(action: string, values: Record<string, unknown> = {}, spa
   return integrationAction<T>('sync', action, values, space ? selectedId.value : undefined)
 }
 
-async function run(work: () => Promise<void>, error = '同步操作未完成。请核对设备证书、网络地址和空间授权。') {
+async function run(work: () => Promise<void>, error = tr('syncFailedCheckDeviceCertificatesNetwork')) {
   if (busy.value) return
   busy.value = true
   try {
@@ -166,14 +177,14 @@ async function pickDirectory() {
   await run(async () => {
     const path = await send<string | null>('chooseDirectory', {}, true)
     if (path !== null) directory.value = path
-  }, '请选择同步空间内的普通文件夹，不能选择管理目录。')
+  }, tr('chooseARegularFolderInThis'))
 }
 
 async function pickCA() {
   await run(async () => {
     const path = await send<string | null>('chooseCA')
     if (path !== null) relayCaFile.value = path
-  }, '无法选择 CA 文件。')
+  }, tr('cannotSelectCaFile'))
 }
 
 async function pair() {
@@ -190,7 +201,7 @@ async function pair() {
     fingerprint.value = ''
     localSections.value = []
     await refresh()
-    notify('success', '设备已配对。')
+    notify('success', tr('devicePaired'))
   })
 }
 
@@ -203,7 +214,7 @@ async function configureRelay() {
     })
     relayToken.value = ''
     if (device.value) device.value.relay = relay
-    notify('success', '中继设置已保存。')
+    notify('success', tr('relaySettingsSaved'))
   })
 }
 
@@ -214,7 +225,7 @@ async function disableRelay() {
     relayToken.value = ''
     relayUrl.value = ''
     relayCaFile.value = ''
-    notify('success', '中继已断开。')
+    notify('success', tr('relayDisconnected'))
   })
 }
 
@@ -226,7 +237,7 @@ async function listen() {
       advertise: advertise.value,
     })
     standalone.value = result.host + ':' + result.port
-    notify('success', '设备监听已启动。')
+    notify('success', tr('deviceListenerStarted'))
   })
 }
 
@@ -234,7 +245,7 @@ async function workspace(action: string, values: Record<string, unknown> = {}) {
   if (!online.value || !status.value || (action !== 'policy' && action !== 'resolve' && !peer.value)) return
   await run(async () => {
     await send(action, { deviceId: peer.value, ...values }, true)
-    notify('success', action === 'sync' ? '已加入后台任务。' : '同步设置已保存。')
+    notify('success', action === 'sync' ? tr('taskQueued') : tr('syncSettingsSaved'))
     await refresh()
   })
 }
@@ -245,7 +256,7 @@ async function join(workspaceId?: string) {
       ? await send<Space | null>('join', { workspaceId, deviceId: peer.value })
       : await send<Space | null>('chooseWorkspace')
     if (chosen) {
-      if (chosen.rejoin) notify('info', '已切换到新目录，正在验证检查点并重新引导。')
+      if (chosen.rejoin) notify('info', tr('switchedToANewFolderVerifying'))
       await props.refreshSpaces()
       await selectSpace(chosen.id)
     }
@@ -292,14 +303,14 @@ onUnmounted(() => window.clearInterval(relayPoll))
 </script>
 
 <template>
-  <section class="sync-view" aria-label="设备同步" :aria-busy="busy">
+  <section class="sync-view" :aria-label="tr('devices')" :aria-busy="busy">
     <div class="sync-heading">
       <span class="glyph text-primary large" aria-hidden="true"><Connection /></span>
       <div>
-        <h2>设备同步</h2>
-        <span class="text-muted-foreground">选择同步方式、工作空间和对端设备</span>
+        <h2>{{ tr('devices') }}</h2>
+        <span class="text-muted-foreground">{{ tr('chooseHowWhereAndWithWhom') }}</span>
       </div>
-      <div class="segments sync-mode" role="group" aria-label="同步方式">
+      <div class="segments sync-mode" role="group" :aria-label="tr('syncMethod')">
         <button
           v-for="item in modes"
           :key="item.value"
@@ -323,35 +334,36 @@ onUnmounted(() => window.clearInterval(relayPoll))
         "
       >
         <Refresh />
-        刷新
+        {{ tr('refresh') }}
       </Button>
     </div>
     <SectionPanel>
       <div class="sync-stack">
         <form @submit.prevent class="sync-targets">
           <div class="field">
-            <span class="field-label">同步空间</span>
+            <span class="field-label">{{ tr('workspace') }}</span>
             <div class="field-control">
               <WorkspacePicker
                 class="sync-space"
                 :spaces="workspaces"
                 :value="selectedId"
                 :disabled="busy"
-                @select="run(() => selectSpace($event), '空间不可用，请检查文件夹是否在线。')"
+                @select="run(() => selectSpace($event), tr('workspaceUnavailableCheckThatTheFolder'))"
               />
               <Button type="button" size="sm" variant="outline" :disabled="busy" @click="join()">
                 <FolderOpened />
-                选择文件夹
+                {{ tr('chooseFolder') }}
               </Button>
             </div>
           </div>
           <div class="field">
-            <span class="field-label">{{ useRelay ? '中继设备' : '局域网设备' }}</span>
+            <span class="field-label">{{ useRelay ? tr('relayDevices') : tr('lanDevices') }}</span>
             <div class="field-control">
-              <Choice :aria-label="useRelay ? '中继设备' : '局域网设备'"
+              <Choice
+                :aria-label="useRelay ? tr('relayDevices') : tr('lanDevices')"
                 v-model="peer"
                 :disabled="busy || !peers.length"
-                :placeholder="peers.length ? '选择设备' : '请先在下方配对设备'"
+                :placeholder="peers.length ? tr('chooseDevice') : tr('pairADeviceBelowFirst')"
               >
                 <SelectItem
                   v-for="item in peers"
@@ -359,7 +371,7 @@ onUnmounted(() => window.clearInterval(relayPoll))
                   :value="item.deviceId"
                   :title="item.deviceId"
                 >
-                  {{ (useRelay ? '中继' : item.host + ':' + item.port) + ' · ' + item.deviceId.slice(0, 12) }}
+                  {{ (useRelay ? tr('relay') : item.host + ':' + item.port) + ' · ' + item.deviceId.slice(0, 12) }}
                 </SelectItem>
               </Choice>
             </div>
@@ -368,7 +380,7 @@ onUnmounted(() => window.clearInterval(relayPoll))
         <span v-if="selected" class="text-muted-foreground sync-path">{{ selected.path }}</span>
         <Notice
           v-if="selected && !selected.available"
-          title="此空间已离线。请重新连接设备或切换空间。"
+          :title="tr('workspaceOfflineReconnectTheDeviceOr')"
           tone="warning"
         />
         <div class="flex items-center flex-wrap gap-2">
@@ -380,7 +392,7 @@ onUnmounted(() => window.clearInterval(relayPoll))
             @click="workspace('sync')"
           >
             <Refresh />
-            立即同步
+            {{ tr('syncNow') }}
           </Button>
           <Button
             type="button"
@@ -389,7 +401,7 @@ onUnmounted(() => window.clearInterval(relayPoll))
             :disabled="busy || !online || !status || !peer"
             @click="workspace('share')"
           >
-            共享此空间
+            {{ tr('shareWorkspace') }}
           </Button>
           <Button
             class="text-destructive"
@@ -399,7 +411,7 @@ onUnmounted(() => window.clearInterval(relayPoll))
             :disabled="busy || !online || !status || !peer"
             @click="workspace('revoke')"
           >
-            撤销共享
+            {{ tr('stopSharing') }}
           </Button>
         </div>
       </div>
@@ -409,39 +421,48 @@ onUnmounted(() => window.clearInterval(relayPoll))
       <template #header>
         <div class="sync-card-heading">
           <span class="glyph"><Link /></span>
-          <h3>{{ useRelay ? '中继连接' : '局域网连接' }}</h3>
+          <h3>{{ useRelay ? tr('relayConnection') : tr('lanConnection') }}</h3>
           <Badge variant="secondary" v-if="useRelay" :data-tone="device?.relay.connected ? 'success' : 'info'">
             {{
               device?.relay.connected
-                ? '已连接'
+                ? tr('connected')
                 : device?.relay.error
-                  ? '连接异常'
+                  ? tr('connectionError')
                   : device?.relay.configured
-                    ? '正在连接'
-                    : '未配置'
+                    ? tr('connecting')
+                    : tr('notConfigured')
             }}
           </Badge>
           <Badge variant="secondary" v-else :data-tone="standalone ? 'success' : 'info'">
-            {{ standalone || '未启动监听' }}
+            {{ standalone || tr('notListening') }}
           </Badge>
         </div>
       </template>
       <Accordion type="multiple" v-if="device" v-model="localSections">
-        <Disclosure v-if="!useRelay" value="listen" title="本机监听与发现">
+        <Disclosure v-if="!useRelay" value="listen" :title="tr('listenerDiscovery')">
           <form class="sync-form" @submit.prevent="listen">
             <div class="field">
-              <span class="field-label">监听地址</span>
-              <div class="field-control"><Input aria-label="监听地址" v-model="listenHost" required /></div>
-            </div>
-            <div class="field">
-              <span class="field-label">端口</span>
+              <span class="field-label">{{ tr('listenAddress') }}</span>
               <div class="field-control">
-                <Input aria-label="端口" v-model.number="listenPort" type="number" min="0" max="65535" required />
+                <Input :aria-label="tr('listenAddress')" v-model="listenHost" required />
               </div>
             </div>
-            <CheckField v-model="advertise" class="sync-span">允许同一局域网发现</CheckField>
+            <div class="field">
+              <span class="field-label">{{ tr('port') }}</span>
+              <div class="field-control">
+                <Input
+                  :aria-label="tr('port')"
+                  v-model.number="listenPort"
+                  type="number"
+                  min="0"
+                  max="65535"
+                  required
+                />
+              </div>
+            </div>
+            <CheckField v-model="advertise" class="sync-span">{{ tr('allowLanDiscovery') }}</CheckField>
             <div class="flex items-center flex-wrap gap-2 sync-span">
-              <Button type="submit" size="sm" variant="default" :disabled="busy">启动监听</Button>
+              <Button type="submit" size="sm" variant="default" :disabled="busy">{{ tr('startListening') }}</Button>
               <Button
                 type="button"
                 size="sm"
@@ -455,28 +476,39 @@ onUnmounted(() => window.clearInterval(relayPoll))
                   })
                 "
               >
-                停止
+                {{ tr('stop') }}
               </Button>
             </div>
           </form>
         </Disclosure>
-        <Disclosure v-else value="relay" title="中继服务器设置">
+        <Disclosure v-else value="relay" :title="tr('relaySettings')">
           <form class="sync-form" @submit.prevent="configureRelay">
             <Notice v-if="device.relay.error" :title="device.relay.error" class="sync-span" tone="warning" />
             <div class="field sync-span">
-              <span class="field-label">中继地址</span>
+              <span class="field-label">{{ tr('relayUrl') }}</span>
               <div class="field-control">
-                <Input aria-label="中继地址" v-model="relayUrl" placeholder="tls://relay.example.com:7443" required spellcheck="false" />
+                <Input
+                  :aria-label="tr('relayUrl')"
+                  v-model="relayUrl"
+                  placeholder="tls://relay.example.com:7443"
+                  required
+                  spellcheck="false"
+                />
               </div>
             </div>
             <div class="field sync-span">
-              <span class="field-label">中继密钥</span>
+              <span class="field-label">{{ tr('relayKey') }}</span>
               <div class="field-control">
-                <Input aria-label="中继密钥"
+                <Input
+                  :aria-label="tr('relayKey')"
                   v-model="relayToken"
                   :type="showPassword ? 'text' : 'password'"
                   autocomplete="off"
-                  :placeholder="device.relay.configured ? '留空保留现有密钥' : '输入部署时生成的密钥'"
+                  :placeholder="
+                    device.relay.configured
+                      ? tr('leaveBlankToKeepTheCurrent')
+                      : tr('enterTheKeyGeneratedAtDeployment')
+                  "
                 />
                 <Button
                   variant="ghost"
@@ -484,18 +516,18 @@ onUnmounted(() => window.clearInterval(relayPoll))
                   :aria-pressed="showPassword"
                   @click="showPassword = !showPassword"
                 >
-                  {{ showPassword ? '隐藏' : '显示' }}
+                  {{ showPassword ? tr('hide') : tr('show') }}
                 </Button>
               </div>
             </div>
             <div class="field sync-span">
-              <span class="field-label">自签证书的 CA 文件路径（可选）</span>
+              <span class="field-label">{{ tr('caFileForSelfSignedCertificate') }}</span>
               <div class="field-control">
                 <div class="flex gap-2 w-full min-w-0">
-                  <Input :model-value="relayCaFile" readonly placeholder="默认使用系统证书" />
+                  <Input :model-value="relayCaFile" readonly :placeholder="tr('useSystemCertificatesByDefault')" />
                   <Button type="button" size="sm" variant="outline" :disabled="busy" @click="pickCA">
                     <FolderOpened />
-                    选择文件
+                    {{ tr('chooseFile') }}
                   </Button>
                 </div>
                 <Button
@@ -507,12 +539,12 @@ onUnmounted(() => window.clearInterval(relayPoll))
                   :disabled="busy"
                   @click="relayCaFile = ''"
                 >
-                  清除选择
+                  {{ tr('clearSelection') }}
                 </Button>
               </div>
             </div>
             <div class="flex items-center flex-wrap gap-2 sync-span">
-              <Button type="submit" size="sm" variant="default" :disabled="busy">连接中继</Button>
+              <Button type="submit" size="sm" variant="default" :disabled="busy">{{ tr('connectToRelay') }}</Button>
               <Button
                 type="button"
                 size="sm"
@@ -521,34 +553,38 @@ onUnmounted(() => window.clearInterval(relayPoll))
                 :disabled="busy"
                 @click="disableRelay"
               >
-                断开并移除设置
+                {{ tr('disconnectAndClearSettings') }}
               </Button>
             </div>
           </form>
         </Disclosure>
-        <Disclosure value="identity" title="本机证书与设备指纹">
+        <Disclosure value="identity" :title="tr('localCertificateFingerprint')">
           <template #title>
             <span class="collapse-title">
               <span class="glyph" aria-hidden="true"><Lock /></span>
-              本机证书与设备指纹
+              {{ tr('localCertificateFingerprint') }}
             </span>
           </template>
           <form>
             <div class="field">
-              <span class="field-label">设备指纹</span>
-              <div class="field-control"><Input aria-label="设备指纹" :model-value="device.deviceId" readonly /></div>
+              <span class="field-label">{{ tr('deviceFingerprint') }}</span>
+              <div class="field-control">
+                <Input :aria-label="tr('deviceFingerprint')" :model-value="device.deviceId" readonly />
+              </div>
             </div>
             <div class="field">
-              <span class="field-label">证书</span>
-              <div class="field-control"><Textarea aria-label="证书" :model-value="device.certificate" :rows="4" readonly /></div>
+              <span class="field-label">{{ tr('certificate') }}</span>
+              <div class="field-control">
+                <Textarea :aria-label="tr('certificate')" :model-value="device.certificate" :rows="4" readonly />
+              </div>
             </div>
           </form>
         </Disclosure>
-        <Disclosure value="pair" title="手动配对">
+        <Disclosure value="pair" :title="tr('pairManually')">
           <template #title>
             <span class="collapse-title">
               <span class="glyph" aria-hidden="true"><Plus /></span>
-              {{ useRelay ? '配对中继设备' : '发现或配对局域网设备' }}
+              {{ useRelay ? tr('pairRelayDevice') : tr('discoverOrPairLanDevices') }}
             </span>
           </template>
           <div class="sync-stack">
@@ -561,12 +597,12 @@ onUnmounted(() => window.clearInterval(relayPoll))
                 @click="
                   run(async () => {
                     discovered = await send<Peer[]>('discover')
-                    if (!discovered.length) notify('info', '未找到可发现的局域网设备。')
+                    if (!discovered.length) notify('info', tr('noLanDevicesFound'))
                   })
                 "
               >
                 <Search />
-                查找局域网设备
+                {{ tr('findLanDevices') }}
               </Button>
             </div>
             <ul v-if="!useRelay && discovered.length" class="sync-list">
@@ -588,33 +624,48 @@ onUnmounted(() => window.clearInterval(relayPoll))
             </ul>
             <form class="sync-form" @submit.prevent="pair">
               <div class="field" v-if="!useRelay">
-                <span class="field-label">对端地址</span>
-                <div class="field-control"><Input aria-label="对端地址" v-model="host" required /></div>
+                <span class="field-label">{{ tr('peerAddress') }}</span>
+                <div class="field-control"><Input :aria-label="tr('peerAddress')" v-model="host" required /></div>
               </div>
               <div class="field" v-if="!useRelay">
-                <span class="field-label">端口</span>
+                <span class="field-label">{{ tr('port') }}</span>
                 <div class="field-control">
-                  <Input aria-label="端口" v-model.number="port" type="number" min="1" max="65535" required />
+                  <Input
+                    :aria-label="tr('port')"
+                    v-model.number="port"
+                    type="number"
+                    min="1"
+                    max="65535"
+                    required
+                  />
                 </div>
               </div>
-              <Notice
-                v-else
-                class="sync-span"
-                title="两台设备需连接同一个中继。请通过可信渠道交换证书并核对指纹。"
-                tone="info"
-              />
+              <Notice v-else class="sync-span" :title="tr('connectBothDevicesToTheSame')" tone="info" />
               <div class="field sync-span">
-                <span class="field-label">核对后的指纹</span>
-                <div class="field-control"><Input aria-label="核对后的指纹" v-model="fingerprint" required spellcheck="false" /></div>
+                <span class="field-label">{{ tr('verifiedFingerprint') }}</span>
+                <div class="field-control">
+                  <Input
+                    :aria-label="tr('verifiedFingerprint')"
+                    v-model="fingerprint"
+                    required
+                    spellcheck="false"
+                  />
+                </div>
               </div>
               <div class="field sync-span">
-                <span class="field-label">对端 PEM 证书</span>
+                <span class="field-label">{{ tr('peerPemCertificate') }}</span>
                 <div class="field-control">
-                  <Textarea aria-label="对端 PEM 证书" v-model="certificate" :rows="3" required spellcheck="false" />
+                  <Textarea
+                    :aria-label="tr('peerPemCertificate')"
+                    v-model="certificate"
+                    :rows="3"
+                    required
+                    spellcheck="false"
+                  />
                 </div>
               </div>
               <div class="sync-span">
-                <Button type="submit" size="sm" variant="default" :disabled="busy">信任并配对</Button>
+                <Button type="submit" size="sm" variant="default" :disabled="busy">{{ tr('trustAndPair') }}</Button>
               </div>
             </form>
           </div>
@@ -635,7 +686,7 @@ onUnmounted(() => window.clearInterval(relayPoll))
             "
           >
             <FolderOpened />
-            查看可加入的空间
+            {{ tr('viewAvailableWorkspaces') }}
           </Button>
           <Button
             type="button"
@@ -649,18 +700,20 @@ onUnmounted(() => window.clearInterval(relayPoll))
               })
             "
           >
-            解除配对
+            {{ tr('unpair') }}
           </Button>
         </div>
         <div v-if="remoteChecked" class="sync-results">
-          <span class="text-muted-foreground" v-if="!remoteSpaces.length">该设备没有可加入的空间。</span>
+          <span class="text-muted-foreground" v-if="!remoteSpaces.length">
+            {{ tr('noWorkspacesAvailableOnThisDevice') }}
+          </span>
           <template v-else>
-            <Notice title="曾被撤权的空间需选择新的空目录，旧目录中的文件会保留。" tone="info" />
+            <Notice :title="tr('chooseANewEmptyFolderFor')" tone="info" />
             <ul class="sync-list">
               <li v-for="space in remoteSpaces" :key="space">
                 <code>{{ space }}</code>
                 <Button type="button" size="sm" variant="outline" :disabled="busy" @click="join(space)">
-                  选择本地文件夹加入
+                  {{ tr('chooseALocalFolderToJoin') }}
                 </Button>
               </li>
             </ul>
@@ -673,22 +726,22 @@ onUnmounted(() => window.clearInterval(relayPoll))
       <template #header>
         <div class="sync-card-heading">
           <span class="glyph"><FolderOpened /></span>
-          <h3 id="workspace-sync">同步状态与接收策略 · {{ selected?.name }}</h3>
+          <h3 id="workspace-sync">{{ tr('syncStatusReceivePolicy') }} {{ selected?.name }}</h3>
         </div>
       </template>
       <div class="sync-stack">
         <dl class="facts" v-if="status">
           <div>
-            <dt>索引</dt>
-            <dd>{{ status.metadataReady ? '已接收索引' : '索引待同步' }}</dd>
+            <dt>{{ tr('index') }}</dt>
+            <dd>{{ status.metadataReady ? tr('indexReceived') : tr('indexPending') }}</dd>
           </div>
           <div>
-            <dt>离线内容</dt>
-            <dd>{{ status.contentReady ? '所选内容齐备' : '内容待下载' }}</dd>
+            <dt>{{ tr('offlineContent') }}</dt>
+            <dd>{{ status.contentReady ? tr('selectedContentReady') : tr('downloadPending') }}</dd>
           </div>
           <div>
-            <dt>待处理</dt>
-            <dd>{{ status.pending }} 项</dd>
+            <dt>{{ tr('pendingSync') }}</dt>
+            <dd>{{ tr('pendingItems', { count: status.pending }) }}</dd>
           </div>
         </dl>
         <template v-if="status">
@@ -696,21 +749,30 @@ onUnmounted(() => window.clearInterval(relayPoll))
             class="text-muted-foreground"
             v-if="status.tombstones && (status.tombstones.pending || status.tombstones.collected)"
           >
-            删除记录 · 等待清理 {{ status.tombstones.pending }} · 已清理 {{ status.tombstones.collected }}
+            {{
+              tr('deletionRecordsPendingCleanupCleaned', {
+                pending: status.tombstones.pending,
+                collected: status.tombstones.collected,
+              })
+            }}
           </span>
           <Accordion type="multiple" v-model="workspaceSections">
-            <Disclosure value="policy" title="选择性同步">
+            <Disclosure value="policy" :title="tr('selectiveSync')">
               <template #title>
                 <span class="collapse-title">
                   <span class="glyph" aria-hidden="true"><Setting /></span>
-                  选择性同步
+                  {{ tr('selectiveSync') }}
                 </span>
               </template>
               <div class="flex gap-2 w-full min-w-0 sync-address">
-                <Input :model-value="directory || '整个工作空间'" readonly aria-label="接收目录" />
+                <Input
+                  :model-value="directory || tr('entireWorkspace')"
+                  readonly
+                  :aria-label="tr('receiveFolder')"
+                />
                 <Button type="button" size="sm" variant="outline" :disabled="busy" @click="pickDirectory">
                   <FolderOpened />
-                  选择目录
+                  {{ tr('chooseDirectory') }}
                 </Button>
               </div>
               <div class="flex items-center flex-wrap gap-2">
@@ -722,7 +784,7 @@ onUnmounted(() => window.clearInterval(relayPoll))
                   :disabled="busy"
                   @click="directory = ''"
                 >
-                  返回根目录
+                  {{ tr('backToRoot') }}
                 </Button>
                 <Button
                   type="button"
@@ -731,7 +793,7 @@ onUnmounted(() => window.clearInterval(relayPoll))
                   :disabled="busy"
                   @click="workspace('policy', { directory, download: false })"
                 >
-                  仅接收元数据
+                  {{ tr('metadataOnly') }}
                 </Button>
                 <Button
                   type="button"
@@ -740,16 +802,18 @@ onUnmounted(() => window.clearInterval(relayPoll))
                   :disabled="busy"
                   @click="workspace('policy', { directory, download: true })"
                 >
-                  下载文件内容
+                  {{ tr('downloadFiles') }}
                 </Button>
               </div>
             </Disclosure>
-            <Disclosure v-if="pendingFiles.length" value="downloads" title="待下载内容">
+            <Disclosure v-if="pendingFiles.length" value="downloads" :title="tr('pendingDownloads')">
               <template #title>
                 <span class="collapse-title">
                   <span class="glyph" aria-hidden="true"><Download /></span>
-                  待下载内容
-                  <Badge variant="secondary" data-tone="info">{{ pendingFiles.length }} 项</Badge>
+                  {{ tr('pendingDownloads') }}
+                  <Badge variant="secondary" data-tone="info">
+                    {{ tr('itemCount', { count: pendingFiles.length }) }}
+                  </Badge>
                 </span>
               </template>
               <ul class="sync-list">
@@ -762,16 +826,16 @@ onUnmounted(() => window.clearInterval(relayPoll))
                     :disabled="busy || !peer"
                     @click="workspace('sync', { entryId: item.id })"
                   >
-                    下载
+                    {{ tr('download') }}
                   </Button>
                 </li>
               </ul>
             </Disclosure>
-            <Disclosure v-if="peer && localCopies.length" value="copies" title="释放本机副本">
+            <Disclosure v-if="peer && localCopies.length" value="copies" :title="tr('freeLocalCopy')">
               <template #title>
                 <span class="collapse-title">
                   <span class="glyph" aria-hidden="true"><Monitor /></span>
-                  释放本机副本
+                  {{ tr('freeLocalCopy') }}
                 </span>
               </template>
               <ul class="sync-list">
@@ -784,7 +848,7 @@ onUnmounted(() => window.clearInterval(relayPoll))
                     :disabled="busy"
                     @click="workspace('evict', { entryId: item.id })"
                   >
-                    确认对端保留后释放
+                    {{ tr('freeAfterConfirmingPeerCopy') }}
                   </Button>
                 </li>
               </ul>
@@ -792,12 +856,12 @@ onUnmounted(() => window.clearInterval(relayPoll))
             <Disclosure
               v-if="status.conflicts.length"
               value="conflicts"
-              :title="'冲突（' + status.conflicts.length + '）'"
+              :title="tr('conflicts', { count: status.conflicts.length })"
             >
               <template #title>
                 <span class="collapse-title">
                   <span class="glyph text-destructive" aria-hidden="true"><Warning /></span>
-                  冲突（{{ status.conflicts.length }}）
+                  {{ tr('conflicts', { count: status.conflicts.length }) }}
                 </span>
               </template>
               <div class="sync-stack">
@@ -813,7 +877,7 @@ onUnmounted(() => window.clearInterval(relayPoll))
                         :disabled="busy"
                         @click="workspace('resolve', { conflictId: conflict.id, candidate: candidate.id })"
                       >
-                        采用此版本
+                        {{ tr('useThisVersion') }}
                       </Button>
                     </SectionPanel>
                   </div>

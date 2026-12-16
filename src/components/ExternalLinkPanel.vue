@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { t as tr, locale } from '@/i18n'
+import { fileSize } from '@/lib/fileColumns'
+
 import SectionPanel from '@/components/desktop/SectionPanel.vue'
 import EmptyState from '@/components/desktop/EmptyState.vue'
 import Notice from '@/components/desktop/Notice.vue'
@@ -28,7 +31,7 @@ interface ExternalEntry {
   path: string
   name: string
   directory: boolean
-  size: number
+  size: number | null
 }
 interface BrowsePage {
   name: string
@@ -86,7 +89,7 @@ async function run(work: () => Promise<void>) {
   try {
     await work()
   } catch {
-    notify('error', '无法完成操作。请核对链接绑定、文件状态及目标位置。')
+    notify('error', tr('actionFailedCheckLinkBindingFile'))
   } finally {
     busy.value = false
   }
@@ -127,16 +130,14 @@ async function openRow(row: ExternalEntry) {
   try {
     await request('links.openChild', { path: row.path })
   } catch {
-    notify('error', '无法打开外部文件。请核对链接绑定及文件是否存在。')
+    notify('error', tr('cannotOpenExternalFileCheckThe'))
   } finally {
     opening.value = false
   }
 }
 
-function sizeLabel(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} KB`
-  return `${(bytes / 1024 ** 2).toLocaleString(undefined, { maximumFractionDigits: 1 })} MB`
+function sizeLabel(bytes: number | null) {
+  return fileSize(bytes, locale.value)
 }
 
 function addChild(row: ExternalEntry) {
@@ -146,7 +147,7 @@ function addChild(row: ExternalEntry) {
       directory: props.directory,
       operationId: crypto.randomUUID(),
     })
-    notify('success', '已在当前文件夹创建独立链接。')
+    notify('success', tr('separateLinkCreatedInThisFolder'))
     emit('changed')
   })
 }
@@ -162,7 +163,7 @@ function materialize() {
   return run(async () => {
     await request('links.materialize', { path: destination.value, operationId: crypto.randomUUID() })
     plan.value = null
-    notify('success', '迁入任务已提交。')
+    notify('success', tr('importQueued'))
     emit('changed')
   })
 }
@@ -171,7 +172,7 @@ function manageOriginal(action: 'move' | 'restore') {
   return run(async () => {
     original.value = await request<Original>('links.original', { action })
     confirming.value = false
-    notify('success', action === 'restore' ? '原件已恢复。' : '原件已移至可恢复位置。')
+    notify('success', action === 'restore' ? tr('originalRestored') : tr('originalMovedToTheRecoveryFolder'))
   })
 }
 
@@ -193,12 +194,17 @@ watch(
 </script>
 
 <template>
-  <section v-if="kind === 'link' || original" aria-label="外部条目" :aria-busy="busy">
+  <section
+    data-external-entry
+    v-if="kind === 'link' || original"
+    :aria-label="tr('externalItem')"
+    :aria-busy="busy"
+  >
     <SectionPanel>
       <template #header>
         <div class="flex items-center flex-wrap gap-2">
           <span class="glyph"><component :is="kind === 'link' ? Link : Upload" /></span>
-          <strong>{{ kind === 'link' ? '外部链接' : '迁入的外部原件' }}</strong>
+          <strong>{{ kind === 'link' ? tr('externalLink') : tr('importedOriginal') }}</strong>
           <span class="text-muted-foreground" v-if="original">{{ original.name }}</span>
         </div>
       </template>
@@ -208,15 +214,11 @@ watch(
           <div v-if="targetKind === 'directory' && !page">
             <Button type="button" size="sm" variant="outline" :loading="busy" @click="browse()">
               <Folder />
-              展开外部目录
+              {{ tr('expandExternalFolder') }}
             </Button>
           </div>
-          <section v-if="page" class="linked-stack" aria-label="外部目录内容">
-            <Notice
-              v-if="page.offline"
-              title="外部目录不可用，正在浏览保存的结构。连接原目录后可打开文件。"
-              tone="info"
-            />
+          <section v-if="page" class="linked-stack" :aria-label="tr('externalFolderContents')">
+            <Notice v-if="page.offline" :title="tr('externalFolderUnavailableViewingTheSaved')" tone="info" />
             <div class="linked-toolbar">
               <div class="flex items-center flex-wrap gap-2">
                 <Button
@@ -224,23 +226,23 @@ watch(
                   size="icon-sm"
                   variant="outline"
                   v-if="folder"
-                  title="上一级"
-                  aria-label="上一级"
+                  :title="tr('upOneLevel')"
+                  :aria-label="tr('upOneLevel')"
                   :disabled="busy"
                   @click="browse(folder.split('/').slice(0, -1).join('/'))"
                 >
                   <ArrowLeft />
                 </Button>
                 <strong :title="folder || page.name">{{ folder || page.name }}</strong>
-                <Badge variant="secondary" data-tone="info">{{ page.total }} 项</Badge>
+                <Badge variant="secondary" data-tone="info">{{ tr('items', { count: page.total }) }}</Badge>
               </div>
               <div class="flex items-center flex-wrap gap-2">
                 <Button
                   type="button"
                   size="icon-sm"
                   variant="outline"
-                  title="刷新外部目录"
-                  aria-label="刷新外部目录"
+                  :title="tr('refreshExternalFolder')"
+                  :aria-label="tr('refreshExternalFolder')"
                   :disabled="busy"
                   @click="browse(folder, offset)"
                 >
@@ -250,8 +252,8 @@ watch(
                   type="button"
                   size="icon-sm"
                   variant="outline"
-                  title="收起外部目录"
-                  aria-label="收起外部目录"
+                  :title="tr('collapseExternalFolder')"
+                  :aria-label="tr('collapseExternalFolder')"
                   :disabled="busy"
                   @click="
                     page = null;
@@ -264,7 +266,7 @@ watch(
             </div>
             <div class="linked-stack">
               <div class="linked-stack">
-                <EmptyState v-if="!page.entries.length" description="此外部文件夹中没有可浏览的条目" />
+                <EmptyState v-if="!page.entries.length" :description="tr('noBrowsableItemsInThisFolder')" />
                 <div v-else class="max-h-60 overflow-auto divide-y">
                   <div
                     v-for="row in page.entries"
@@ -292,9 +294,9 @@ watch(
                       type="button"
                       size="icon-sm"
                       variant="ghost"
-                      title="加为独立链接"
+                      :title="tr('addAsSeparateLink')"
                       :disabled="busy || page.offline"
-                      :aria-label="'将 ' + row.name + ' 加为独立链接'"
+                      :aria-label="tr('addAsASeparateLink', { name: row.name })"
                       @click="addChild(row)"
                     >
                       <Plus />
@@ -303,7 +305,7 @@ watch(
                 </div>
                 <Pager
                   v-if="page.total > pageSize || offset > 0"
-                  aria-label="外部目录分页"
+                  :aria-label="tr('externalFolderPages')"
                   :page-size="pageSize"
                   :total="page.total"
                   :disabled="busy"
@@ -311,12 +313,12 @@ watch(
                   @go="browse(folder, ($event - 1) * pageSize)"
                 />
                 <Accordion type="multiple" v-if="page.skipped.length">
-                  <Disclosure :title="'已跳过 ' + page.skipped.length + ' 项'">
-                    <span class="text-muted-foreground">{{ page.skipped.join('、') }}</span>
+                  <Disclosure :title="tr('skipped', { count: page.skipped.length })">
+                    <span class="text-muted-foreground">{{ page.skipped.join(tr('listSeparator')) }}</span>
                   </Disclosure>
                 </Accordion>
               </div>
-              <SectionPanel v-if="current" aria-label="外部文件详情">
+              <SectionPanel v-if="current" :aria-label="tr('externalFileDetails')">
                 <template #header>
                   <div class="linked-toolbar">
                     <strong :title="current.name">{{ current.name }}</strong>
@@ -324,8 +326,8 @@ watch(
                       type="button"
                       size="icon-sm"
                       variant="outline"
-                      title="打开外部文件"
-                      aria-label="打开外部文件"
+                      :title="tr('openExternalFile')"
+                      :aria-label="tr('openExternalFile')"
                       :disabled="busy"
                       @click="openRow(current)"
                     >
@@ -334,52 +336,63 @@ watch(
                   </div>
                 </template>
                 <pre v-if="text !== null" class="linked-preview">{{ text }}</pre>
-                <span class="text-muted-foreground" v-else-if="busy" role="status">正在读取预览</span>
+                <span class="text-muted-foreground" v-else-if="busy" role="status">{{ tr('loadingPreview') }}</span>
                 <span class="text-muted-foreground" v-else-if="!busy && !previewFailed">
-                  此文件未提供文本预览。
+                  {{ tr('noTextPreviewForThisFile') }}
                 </span>
               </SectionPanel>
             </div>
           </section>
 
           <Accordion type="multiple">
-            <Disclosure title="迁入空间" value="migration">
+            <Disclosure :title="tr('importToWorkspace')" value="migration">
               <div class="linked-stack">
                 <form @submit.prevent="previewMigration">
                   <div class="field">
-                    <span class="field-label">空间内目标路径</span>
+                    <span class="field-label">{{ tr('destinationInWorkspace') }}</span>
                     <div class="field-control">
-                      <Input aria-label="空间内目标路径" v-model="destination" @input="plan = null" required />
+                      <Input
+                        :aria-label="tr('destinationInWorkspace')"
+                        v-model="destination"
+                        @input="plan = null"
+                        required
+                      />
                     </div>
                   </div>
                   <Button type="submit" size="sm" variant="outline" :disabled="busy || !destination.trim()">
-                    检查迁入内容
+                    {{ tr('checkContents') }}
                   </Button>
                 </form>
-                <section v-if="plan" class="linked-stack" aria-label="迁入预览">
+                <section v-if="plan" class="linked-stack" :aria-label="tr('previewImport')">
                   <strong>{{ plan.name }}</strong>
                   <dl class="facts">
                     <div>
-                      <dt>文件</dt>
+                      <dt>{{ tr('files') }}</dt>
                       <dd>{{ plan.files }}</dd>
                     </div>
                     <div>
-                      <dt>文件夹</dt>
+                      <dt>{{ tr('folder') }}</dt>
                       <dd>{{ plan.directories }}</dd>
                     </div>
                     <div>
-                      <dt>大小</dt>
+                      <dt>{{ tr('size') }}</dt>
                       <dd>
-                        <span :title="plan.bytes.toLocaleString() + ' 字节'">{{ sizeLabel(plan.bytes) }}</span>
+                        <span :title="plan.bytes.toLocaleString(locale) + ' ' + tr('bytes')">
+                          {{ sizeLabel(plan.bytes) }}
+                        </span>
                       </dd>
                     </div>
                   </dl>
                   <Accordion type="multiple" v-if="plan.skipped.length">
-                    <Disclosure :title="'将跳过 ' + plan.skipped.length + ' 项'">
-                      <span class="text-muted-foreground">{{ plan.skipped.join('、') }}</span>
+                    <Disclosure :title="tr('willSkip', { count: plan.skipped.length })">
+                      <span class="text-muted-foreground">{{ plan.skipped.join(tr('listSeparator')) }}</span>
                     </Disclosure>
                   </Accordion>
-                  <Notice v-if="plan.collision" title="目标位置已存在，请更换路径。" tone="warning" />
+                  <Notice
+                    v-if="plan.collision"
+                    :title="tr('destinationAlreadyExistsChooseAnotherPath')"
+                    tone="warning"
+                  />
                   <div>
                     <Button
                       type="button"
@@ -388,7 +401,7 @@ watch(
                       :disabled="busy || plan.collision"
                       @click="materialize"
                     >
-                      迁入并保留原件
+                      {{ tr('importAndKeepOriginals') }}
                     </Button>
                   </div>
                 </section>
@@ -397,26 +410,26 @@ watch(
           </Accordion>
         </template>
         <template v-else-if="original">
-          <Notice v-if="original.skipped.length" title="迁入时跳过了部分内容，原件继续保留在原位。" tone="info" />
+          <Notice v-if="original.skipped.length" :title="tr('someItemsWereSkippedOriginalsRemain')" tone="info" />
           <div v-else-if="original.state === 'retained'">
             <Button type="button" size="sm" variant="outline" :disabled="busy" @click="manageOriginal('restore')">
               <RefreshLeft />
-              恢复到原位置
+              {{ tr('restoreToOriginalLocation') }}
             </Button>
           </div>
           <div v-else-if="!confirming">
             <Button type="button" size="sm" variant="outline" :disabled="busy" @click="confirming = true">
-              移至可恢复位置
+              {{ tr('moveToRecoveryFolder') }}
             </Button>
           </div>
           <div v-if="confirming" class="linked-stack">
-            <Notice title="核对原件和空间副本后，将外部原件移到同盘恢复位置。" tone="warning" />
+            <Notice :title="tr('verifyTheOriginalAndWorkspaceCopy')" tone="warning" />
             <div class="flex items-center flex-wrap gap-2">
               <Button type="button" size="sm" variant="outline" :disabled="busy" @click="manageOriginal('move')">
-                确认移动原件
+                {{ tr('confirmMovingOriginal') }}
               </Button>
               <Button type="button" size="sm" variant="outline" :disabled="busy" @click="confirming = false">
-                取消
+                {{ tr('cancel') }}
               </Button>
             </div>
           </div>

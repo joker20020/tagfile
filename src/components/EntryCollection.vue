@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { ref, computed, watch } from 'vue'
+import { columns, columnLabel, columnWidth } from '@/services/columns'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import type { Entry } from '@/types/entry'
 
 const props = defineProps<{ entries: Entry[]; grid: boolean; compact: boolean }>()
+const tracks = computed(() => ['20px', 'minmax(112px, 1fr)', ...columns.value.map(columnWidth)].join(' '))
 const scroll = ref<HTMLElement>()
 const height = computed(() => (props.compact ? 31 : 40))
 const virtual = useVirtualizer(
@@ -25,24 +28,27 @@ watch(
 </script>
 <template>
   <div ref="scroll" class="entries" :class="grid ? 'pane-grid' : 'pane-list'">
-    <div v-if="!grid" class="column-labels">
-      <span></span>
-      <span>名称</span>
-      <span>标签</span>
-      <span class="entry-type">类型</span>
-    </div>
-    <div v-if="!grid && entries.length > 40" class="relative" :style="{ height: virtual.getTotalSize() + 'px' }">
-      <div
-        v-for="item in virtual.getVirtualItems()"
-        :key="item.index"
-        class="absolute inset-x-0 top-0"
-        :style="{ transform: 'translateY(' + item.start + 'px)' }"
-      >
-        <slot :row="entries[item.index]" />
+    <div :class="{ 'column-track': !grid }" :style="grid ? undefined : { '--tracks': tracks }">
+      <div v-if="!grid" class="column-labels">
+        <span></span>
+        <span>{{ tr('name') }}</span>
+        <span v-for="id in columns" :key="id" class="truncate" :data-column="id" :title="columnLabel(id)">
+          {{ columnLabel(id) }}
+        </span>
       </div>
+      <div v-if="!grid && entries.length > 40" class="relative" :style="{ height: virtual.getTotalSize() + 'px' }">
+        <div
+          v-for="item in virtual.getVirtualItems()"
+          :key="item.index"
+          class="absolute inset-x-0 top-0"
+          :style="{ transform: 'translateY(' + item.start + 'px)' }"
+        >
+          <slot :row="entries[item.index]" />
+        </div>
+      </div>
+      <template v-else>
+        <template v-for="row in entries" :key="(row.workspaceId || '') + row.id"><slot :row="row" /></template>
+      </template>
     </div>
-    <template v-else>
-      <template v-for="row in entries" :key="(row.workspaceId || '') + row.id"><slot :row="row" /></template>
-    </template>
   </div>
 </template>
