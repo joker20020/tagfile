@@ -1,6 +1,6 @@
 """File browsing, search, preview and metadata commands for the current document."""
 
-from .preview import describe_preview, read_preview_chunk
+from .preview import describe_preview, read_preview_chunk, thumbnail
 
 
 def register_files(command, *, registry, device_dir, watcher, view_lock, require_workspace,
@@ -68,6 +68,13 @@ def register_files(command, *, registry, device_dir, watcher, view_lock, require
     def preview(*, scope, workspaceId, entryId, context):
         with view_lock:
             return {"text": require_workspace(context, workspaceId).preview(entryId)}
+
+    @command("files.thumbnail", "workspace:read", workspaceId=str, entryId=str)
+    def file_thumbnail(*, scope, workspaceId, entryId, context):
+        with view_lock:
+            path = require_workspace(context, workspaceId).entry_path(entryId)
+        context.check_cancelled()
+        return thumbnail(path)
 
     @command("files.preview", "workspace:read", workspaceId=str, entryId=str, path=str)
     def file_preview(*, scope, workspaceId, entryId, path, context):

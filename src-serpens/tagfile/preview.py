@@ -2,6 +2,7 @@ from base64 import b64encode
 from contextlib import contextmanager
 from hashlib import sha256
 from html import escape
+from io import BytesIO
 import json
 import os
 from stat import S_ISREG
@@ -69,6 +70,33 @@ def _open_regular(path, expected):
         yield stream
         if _version(os.fstat(stream.fileno())) != _version(info) or _version(path.lstat()) != _version(expected):
             raise ValueError("文件已改变，请重新预览。")
+
+
+def thumbnail(path):
+    """Return a small first frame. Never expose a local file URL to the WebView."""
+    if path.suffix.casefold() not in _IMAGES:
+        return ""
+    from PIL import Image, ImageOps
+
+    try:
+        info = path.lstat()
+        if info.st_size > _IMAGE_LIMIT or not S_ISREG(info.st_mode):
+            return ""
+        with _open_regular(path, info) as stream:
+            with Image.open(stream, formats=("JPEG", "PNG", "WEBP", "GIF", "BMP", "AVIF", "ICO")) as source:
+                if source.width * source.height > 32_000_000:
+                    return ""
+                source.thumbnail((288, 216), Image.Resampling.LANCZOS)
+                image = ImageOps.exif_transpose(source).convert("RGBA")
+                base = Image.new("RGB", image.size, "#f5f6f7")
+                base.paste(image, mask=image.getchannel("A"))
+                data = BytesIO()
+                base.save(data, format="JPEG", quality=78)
+                if data.tell() <= _CHUNK_BYTES:
+                    return "data:image/jpeg;base64," + b64encode(data.getvalue()).decode("ascii")
+    except (Image.DecompressionBombError, OSError, ValueError, KeyError, SyntaxError):
+        pass
+    return ""
 
 
 def _media(suffix):

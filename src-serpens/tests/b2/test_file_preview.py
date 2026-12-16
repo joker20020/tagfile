@@ -30,6 +30,26 @@ def preview_workspace(tmp_path):
     return root, selected, invoke, params
 
 
+def test_thumbnail_is_bounded_and_skips_invalid_files(preview_workspace):
+    from io import BytesIO
+    from PIL import Image
+
+    root, _, invoke, params = preview_workspace
+    Image.new("RGBA", (1024, 512), "red").save(root / "test.png")
+    (root / "broken.png").write_bytes(b"not an image")
+    (root / "text.txt").write_text("text", encoding="utf-8")
+
+    def request(name):
+        args = params(name)
+        args.pop("path")
+        return invoke("files.thumbnail", **args)
+
+    result = request("test.png")
+    assert result.startswith("data:image/jpeg;base64,") and len(result) < 60_000
+    assert Image.open(BytesIO(b64decode(result.split(",")[1]))).size == (288, 144)
+    assert request("broken.png") == request("text.txt") == ""
+
+
 def test_markdown_and_text_preserve_unicode_and_bound_the_ipc_reply(preview_workspace):
     root, _, invoke, params = preview_workspace
     (root / "笔记.MARKDOWN").write_text("# 记录\n\n**内容**", encoding="utf-8-sig", newline="\n")
