@@ -1,10 +1,27 @@
 <script setup lang="ts">
+import SectionPanel from '@/components/desktop/SectionPanel.vue'
+import Choice from '@/components/desktop/Choice.vue'
+import CheckField from '@/components/desktop/CheckField.vue'
+import Notice from '@/components/desktop/Notice.vue'
+import Disclosure from '@/components/desktop/Disclosure.vue'
+import { Accordion } from '@/components/ui/accordion'
+import { SelectItem } from '@/components/ui/select'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { computed, ref, watch } from 'vue'
-import { Check, Document, Plus, Search } from '@element-plus/icons-vue'
+import { Check, File as Document, Plus, Search } from '@lucide/vue'
 import { workspaceCommand } from '../services/workspace'
 import { notify } from '../services/notify'
 
-export interface Field { id?: string; name: string; type: string; options: string[]; archived?: boolean }
+export interface Field {
+  id?: string
+  name: string
+  type: string
+  options: string[]
+  archived?: boolean
+}
 
 interface PreviewEntry {
   entryId: string
@@ -29,7 +46,14 @@ interface Preview {
 const props = defineProps<{ workspaceId: string; fields: Field[] }>()
 const emit = defineEmits<{ saved: [] }>()
 
-const typeLabels: Record<string, string> = { text: '文本', number: '数字', bool: '布尔', date: '日期', enum: '枚举', multi: '多选' }
+const typeLabels: Record<string, string> = {
+  text: '文本',
+  number: '数字',
+  bool: '布尔',
+  date: '日期',
+  enum: '枚举',
+  multi: '多选',
+}
 const emptyField = () => ({ name: '', type: 'text', options: [], archived: false })
 const draft = ref<Field>(emptyField())
 const original = ref<Field | null>(null)
@@ -44,19 +68,28 @@ const definition = computed<Field>(() => ({
   ...draft.value,
   name: draft.value.name.trim(),
   options: usesOptions.value
-    ? (options.value === original.value?.options.join('\n')
-        ? original.value.options
-        : options.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean))
+    ? options.value === original.value?.options.join('\n')
+      ? original.value.options
+      : options.value
+          .split(/\r?\n/)
+          .map((value) => value.trim())
+          .filter(Boolean)
     : [],
 }))
 const requiresReview = computed(() => {
   const previous = original.value
-  return Boolean(previous && (previous.type !== definition.value.type ||
-    (usesOptions.value && previous.options.some(option => !definition.value.options.includes(option)))))
+  return Boolean(
+    previous &&
+    (previous.type !== definition.value.type ||
+      (usesOptions.value && previous.options.some((option) => !definition.value.options.includes(option)))),
+  )
 })
-const reviewEntries = computed(() => preview.value?.entries.filter(row => committed.value
-  ? row.status === 'failed'
-  : row.status !== 'unchanged') ?? [])
+const reviewEntries = computed(
+  () =>
+    preview.value?.entries.filter((row) =>
+      committed.value ? row.status === 'failed' : row.status !== 'unchanged',
+    ) ?? [],
+)
 
 function selectField(field?: Field) {
   original.value = field ?? null
@@ -70,11 +103,15 @@ function clearPreview() {
   committed.value = false
 }
 
-watch(() => props.workspaceId, () => {
-  requestGeneration++
-  busy.value = false
-  selectField()
-}, { flush: 'sync' })
+watch(
+  () => props.workspaceId,
+  () => {
+    requestGeneration++
+    busy.value = false
+    selectField()
+  },
+  { flush: 'sync' },
+)
 watch(definition, clearPreview, { flush: 'sync' })
 
 async function run(work: (workspaceId: string, current: () => boolean) => Promise<void>, message: string) {
@@ -104,25 +141,29 @@ function showPreview() {
 function saveField(review?: Preview) {
   const values = definition.value
   if (!values.name) return
-  if (props.fields.some(field => field.name === values.name && field.id !== values.id)) {
+  if (props.fields.some((field) => field.name === values.name && field.id !== values.id)) {
     notify('error', '字段名称已被使用。')
     return
   }
-  return run(async (workspaceId, current) => {
-    const result = review
-      ? await workspaceCommand<{ fields: Field[] }>(workspaceId, 'catalog.fieldConfirm', {
-          definition: values, token: review.token,
-        })
-      : await workspaceCommand<{ fields: Field[] }>(workspaceId, 'catalog.update', { action: 'field', values })
-    if (!current()) return
-    selectField(result.fields.find(field => field.name === values.name))
-    if (review) {
-      preview.value = review
-      committed.value = true
-    }
-    emit('saved')
-    if (!review) notify('success', '字段已保存。')
-  }, review ? '无法确认字段迁移。请重新预览，查看当前值后再确认。' : '无法保存字段，请检查字段名称和选项。')
+  return run(
+    async (workspaceId, current) => {
+      const result = review
+        ? await workspaceCommand<{ fields: Field[] }>(workspaceId, 'catalog.fieldConfirm', {
+            definition: values,
+            token: review.token,
+          })
+        : await workspaceCommand<{ fields: Field[] }>(workspaceId, 'catalog.update', { action: 'field', values })
+      if (!current()) return
+      selectField(result.fields.find((field) => field.name === values.name))
+      if (review) {
+        preview.value = review
+        committed.value = true
+      }
+      emit('saved')
+      if (!review) notify('success', '字段已保存。')
+    },
+    review ? '无法确认字段迁移。请重新预览，查看当前值后再确认。' : '无法保存字段，请检查字段名称和选项。',
+  )
 }
 
 function submit() {
@@ -136,96 +177,196 @@ function showValue(value: unknown) {
 </script>
 
 <template>
-  <el-collapse class="field-editor">
-    <el-collapse-item name="fields">
-      <template #title><span class="field-heading"><el-icon><Document /></el-icon>自定义字段定义</span></template>
+  <Accordion type="multiple" class="field-editor">
+    <Disclosure value="fields">
+      <template #title>
+        <span class="field-heading">
+          <span class="glyph"><Document /></span>
+          自定义字段定义
+        </span>
+      </template>
       <div class="field-editor-body">
-        <el-space wrap role="group" aria-label="字段定义列表">
-          <el-button v-for="field in fields" :key="field.id ?? field.name" :disabled="busy"
-                     :type="original?.name === field.name ? 'primary' : 'default'" :plain="original?.name === field.name"
-                     :aria-pressed="original?.name === field.name" @click="selectField(field)">
+        <div class="flex items-center flex-wrap gap-2" role="group" aria-label="字段定义列表">
+          <Button
+            type="button"
+            size="sm"
+            :variant="original?.name === field.name ? 'default' : 'outline'"
+            v-for="field in fields"
+            :key="field.id ?? field.name"
+            :disabled="busy"
+            :aria-pressed="original?.name === field.name"
+            @click="selectField(field)"
+          >
             {{ field.name }}{{ field.archived ? '（已归档）' : '' }}
-          </el-button>
-          <el-button :icon="Plus" :disabled="busy" :type="original === null ? 'primary' : 'default'"
-                     :plain="original === null" :aria-pressed="original === null" @click="selectField()">新建字段</el-button>
-        </el-space>
-        <el-card shadow="never">
-          <el-form label-position="top" class="field-form" :disabled="busy" @submit.prevent="submit">
-            <div class="field-form-grid">
-              <el-form-item label="字段名称">
-                <el-input v-model="draft.name" aria-label="字段名" placeholder="例如：项目状态" maxlength="128" required />
-              </el-form-item>
-              <el-form-item label="字段类型">
-                <el-select v-model="draft.type" aria-label="字段类型">
-                  <el-option v-for="(label, kind) in typeLabels" :key="kind" :label="label" :value="kind" />
-                </el-select>
-              </el-form-item>
-            </div>
-            <el-form-item v-if="usesOptions" label="字段选项">
-              <el-input v-model="options" type="textarea" :rows="3" placeholder="每行填写一个选项" />
-            </el-form-item>
-            <el-form-item><el-checkbox v-model="draft.archived">归档</el-checkbox></el-form-item>
-            <el-space wrap>
-              <el-button type="primary" native-type="submit" :disabled="!definition.name" :icon="requiresReview ? Search : Check">
-                {{ requiresReview ? '预览字段变更' : '保存字段' }}
-              </el-button>
-              <el-button v-if="original && !requiresReview" @click="showPreview">预览现有值</el-button>
-            </el-space>
-          </el-form>
-        </el-card>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            :variant="original === null ? 'default' : 'outline'"
+            :disabled="busy"
+            :aria-pressed="original === null"
+            @click="selectField()"
+          >
+            <Plus />
+            新建字段
+          </Button>
+        </div>
+        <SectionPanel>
+          <form class="field-form" @submit.prevent="submit">
+            <fieldset :disabled="busy" class="contents">
+              <div class="field-form-grid">
+                <div class="field">
+                  <span class="field-label">字段名称</span>
+                  <div class="field-control">
+                    <Input
+                      v-model="draft.name"
+                      aria-label="字段名"
+                      placeholder="例如：项目状态"
+                      maxlength="128"
+                      required
+                    />
+                  </div>
+                </div>
+                <div class="field">
+                  <span class="field-label">字段类型</span>
+                  <div class="field-control">
+                    <Choice v-model="draft.type" aria-label="字段类型">
+                      <SelectItem v-for="(label, kind) in typeLabels" :key="kind" :value="kind">
+                        {{ label }}
+                      </SelectItem>
+                    </Choice>
+                  </div>
+                </div>
+              </div>
+              <div class="field" v-if="usesOptions">
+                <span class="field-label">字段选项</span>
+                <div class="field-control">
+                  <Textarea aria-label="字段选项" v-model="options" :rows="3" placeholder="每行填写一个选项" />
+                </div>
+              </div>
+              <div class="field">
+                <div class="field-control"><CheckField v-model="draft.archived">归档</CheckField></div>
+              </div>
+              <div class="flex items-center flex-wrap gap-2">
+                <Button type="submit" size="sm" variant="default" :disabled="!definition.name">
+                  <component :is="requiresReview ? Search : Check" />
+                  {{ requiresReview ? '预览字段变更' : '保存字段' }}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  v-if="original && !requiresReview"
+                  @click="showPreview"
+                >
+                  预览现有值
+                </Button>
+              </div>
+            </fieldset>
+          </form>
+        </SectionPanel>
 
         <section v-if="preview" class="field-review" aria-label="字段变更预览">
-          <el-card shadow="never">
+          <SectionPanel>
             <div class="field-editor-body">
-              <el-alert :type="committed ? 'success' : 'info'" :closable="false" show-icon
-                        :title="committed ? '字段已保存' : '字段变更预览'">
+              <Notice :tone="committed ? 'success' : 'info'" :title="committed ? '字段已保存' : '字段变更预览'">
                 <template #default>
-                  <span v-if="committed">已转换 {{ preview.converted }} 项，保留 {{ preview.failed }} 项原值。</span>
+                  <span v-if="committed">
+                    已转换 {{ preview.converted }} 项，保留 {{ preview.failed }} 项原值。
+                  </span>
                   <span v-else>
-                    <template v-if="preview.oldType !== preview.newType">由{{ typeLabels[preview.oldType] }}改为{{ typeLabels[preview.newType] }}，</template>
+                    <template v-if="preview.oldType !== preview.newType">
+                      由{{ typeLabels[preview.oldType] }}改为{{ typeLabels[preview.newType] }}，
+                    </template>
                     共 {{ preview.total }} 项
                   </span>
                 </template>
-              </el-alert>
-              <el-space v-if="!committed" wrap>
-                <el-tag type="success" effect="plain">可转换 {{ preview.converted }}</el-tag>
-                <el-tag type="info" effect="plain">无需转换 {{ preview.unchanged }}</el-tag>
-                <el-tag type="warning" effect="plain">无法转换 {{ preview.failed }}</el-tag>
-              </el-space>
-              <el-alert v-if="preview.failed && !committed" type="warning" show-icon :closable="false"
-                        title="确认后，无法转换的条目会保留原值。" />
-              <el-table v-if="reviewEntries.length" :data="reviewEntries" row-key="entryId" max-height="232" size="small">
-                <el-table-column prop="path" label="条目" min-width="90" />
-                <el-table-column label="变更" min-width="108">
-                  <template #default="{ row }">
-                    <div>原值 <code>{{ showValue(row.oldValue) }}</code></div>
-                    <div v-if="row.status === 'converted'">转换为 <code>{{ showValue(row.newValue) }}</code></div>
+              </Notice>
+              <div class="flex items-center flex-wrap gap-2" v-if="!committed">
+                <Badge variant="secondary" data-tone="success">可转换 {{ preview.converted }}</Badge>
+                <Badge variant="secondary" data-tone="info">无需转换 {{ preview.unchanged }}</Badge>
+                <Badge variant="secondary" data-tone="warning">无法转换 {{ preview.failed }}</Badge>
+              </div>
+              <Notice
+                v-if="preview.failed && !committed"
+                tone="warning"
+                title="确认后，无法转换的条目会保留原值。"
+              />
+              <dl v-if="reviewEntries.length" class="max-h-56 overflow-auto divide-y">
+                <div v-for="row in reviewEntries" :key="row.entryId" class="grid gap-2 py-2 grid-cols-2">
+                  <dt class="break-all">{{ row.path }}</dt>
+                  <dd>
+                    原值
+                    <code>{{ showValue(row.oldValue) }}</code>
+                    <div v-if="row.status === 'converted'">
+                      转换为
+                      <code>{{ showValue(row.newValue) }}</code>
+                    </div>
                     <div v-else>{{ row.reason }}</div>
-                  </template>
-                </el-table-column>
-              </el-table>
-              <el-space v-if="!committed" wrap>
-                <el-button v-if="requiresReview || preview.converted" type="primary" :icon="Check" :disabled="busy" @click="saveField(preview)">
+                  </dd>
+                </div>
+              </dl>
+              <div class="flex items-center flex-wrap gap-2" v-if="!committed">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  v-if="requiresReview || preview.converted"
+                  :disabled="busy"
+                  @click="saveField(preview)"
+                >
+                  <Check />
                   确认字段迁移
-                </el-button>
-                <el-button :disabled="busy" @click="clearPreview">关闭预览</el-button>
-              </el-space>
+                </Button>
+                <Button type="button" size="sm" variant="outline" :disabled="busy" @click="clearPreview">
+                  关闭预览
+                </Button>
+              </div>
             </div>
-          </el-card>
+          </SectionPanel>
         </section>
       </div>
-    </el-collapse-item>
-  </el-collapse>
+    </Disclosure>
+  </Accordion>
 </template>
 
 <style scoped>
-.field-heading { display: flex; align-items: center; gap: 8px; }
-.field-heading .el-icon { color: var(--el-color-primary); }
-.field-editor-body { display: grid; align-content: start; gap: 10px; min-width: 0; }
-.field-form { margin: 0; }
-.field-form-grid { display: grid; gap: 8px; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
-.field-form :deep(.el-form-item) { margin-block-end: 9px; }
-.field-review { min-width: 0; overflow-wrap: anywhere; }
-.field-review code { color: var(--el-color-primary); white-space: pre-wrap; }
-@media (max-width: 360px) { .field-form-grid { grid-template-columns: 1fr; } }
+.field-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.field-heading .glyph {
+  color: var(--primary);
+}
+.field-editor-body {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+}
+.field-form {
+  margin: 0;
+}
+.field-form-grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+}
+.field-form :deep(.field) {
+  margin-block-end: 9px;
+}
+.field-review {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.field-review code {
+  color: var(--primary);
+  white-space: pre-wrap;
+}
+@media (max-width: 360px) {
+  .field-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
 </style>

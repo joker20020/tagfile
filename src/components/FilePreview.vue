@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import SectionPanel from '@/components/desktop/SectionPanel.vue'
+import Notice from '@/components/desktop/Notice.vue'
+import { Progress } from '@/components/ui/progress'
 import { ref, watch } from 'vue'
 import { invoke } from '@serpens-app/api/core'
 
@@ -12,7 +15,8 @@ const props = defineProps<{
 }>()
 
 type Media = { kind: 'image' | 'video' | 'audio'; mime: string; size: number; chunkSize: number; version: string }
-type Preview = Media
+type Preview =
+  | Media
   | { kind: 'text' | 'markdown'; html: string; truncated: boolean }
   | { kind: 'empty' | 'unsupported' }
   | { kind: 'tooLarge'; limit: number }
@@ -64,16 +68,22 @@ watch(
       progress.value = 0
       for (let start = 0; start < size; start += parallelReads * chunkSize) {
         const count = Math.min(parallelReads, Math.ceil((size - start) / chunkSize))
-        const batch = await Promise.all(Array.from({ length: count }, async (_, index) => {
-          const offset = start + index * chunkSize
-          const reply = await invoke<{ data: string }>('files.previewChunk', { ...args, version, offset }, options)
-          const data = decoded(reply.data)
-          if (data.byteLength !== Math.min(chunkSize, size - offset)) throw new Error('Incomplete preview chunk')
-          return data
-        }))
+        const batch = await Promise.all(
+          Array.from({ length: count }, async (_, index) => {
+            const offset = start + index * chunkSize
+            const reply = await invoke<{ data: string }>(
+              'files.previewChunk',
+              { ...args, version, offset },
+              options,
+            )
+            const data = decoded(reply.data)
+            if (data.byteLength !== Math.min(chunkSize, size - offset)) throw new Error('Incomplete preview chunk')
+            return data
+          }),
+        )
         if (signal.aborted) return
         parts.push(...batch)
-        progress.value = Math.min(100, Math.floor((start + count * chunkSize) / size * 100))
+        progress.value = Math.min(100, Math.floor(((start + count * chunkSize) / size) * 100))
       }
       objectUrl = URL.createObjectURL(new Blob(parts, { type: mime }))
       mediaUrl.value = objectUrl
@@ -96,16 +106,26 @@ function mediaFailed(event: Event) {
 </script>
 
 <template>
-  <el-card class="file-preview" :class="{ 'file-preview-compact': compact }" shadow="never" header="文件预览" data-file-preview>
+  <SectionPanel
+    class="file-preview"
+    :class="{ 'file-preview-compact': compact }"
+    heading="文件预览"
+    data-file-preview
+  >
     <div v-if="offline" class="file-preview-message">文件当前不可用。连接文件所在位置后可预览。</div>
     <div v-else-if="loading" class="file-preview-message" role="status">
       正在读取预览…
-      <el-progress v-if="progress !== undefined" :percentage="progress" :stroke-width="6" />
+      <Progress v-if="progress !== undefined" :model-value="progress" />
     </div>
-    <el-alert v-else-if="error" :title="error" type="warning" :closable="false" show-icon />
+    <Notice v-else-if="error" :title="error" tone="warning" />
     <template v-else-if="preview">
       <div v-if="preview.kind === 'unsupported'" class="file-preview-message">此文件格式暂不支持预览。</div>
-      <div v-else-if="preview.kind === 'empty' || ('html' in preview && !preview.html)" class="file-preview-message">文件为空。</div>
+      <div
+        v-else-if="preview.kind === 'empty' || ('html' in preview && !preview.html)"
+        class="file-preview-message"
+      >
+        文件为空。
+      </div>
       <div v-else-if="preview.kind === 'tooLarge'" class="file-preview-message">
         文件超过 {{ preview.limit / 1048576 }} MiB 的预览上限，可使用系统应用打开。
       </div>
@@ -113,40 +133,105 @@ function mediaFailed(event: Event) {
         <div class="markdown-preview" v-html="preview.html" />
         <p v-if="preview.truncated" class="file-preview-message">文本过长，仅显示文件开头。</p>
       </template>
-      <img v-else-if="preview.kind === 'image' && mediaUrl" class="file-preview-image" :src="mediaUrl" :alt="name ?? '图片预览'" @error="mediaFailed">
-      <video v-else-if="preview.kind === 'video' && mediaUrl" ref="player" class="file-preview-video" :src="mediaUrl" :aria-label="name ?? '视频预览'"
-             controls playsinline preload="metadata" @error="mediaFailed" />
-      <audio v-else-if="preview.kind === 'audio' && mediaUrl" ref="player" class="file-preview-audio" :src="mediaUrl" :aria-label="name ?? '音频预览'"
-             controls preload="metadata" @error="mediaFailed" />
+      <img
+        v-else-if="preview.kind === 'image' && mediaUrl"
+        class="file-preview-image"
+        :src="mediaUrl"
+        :alt="name ?? '图片预览'"
+        @error="mediaFailed"
+      />
+      <video
+        v-else-if="preview.kind === 'video' && mediaUrl"
+        ref="player"
+        class="file-preview-video"
+        :src="mediaUrl"
+        :aria-label="name ?? '视频预览'"
+        controls
+        playsinline
+        preload="metadata"
+        @error="mediaFailed"
+      />
+      <audio
+        v-else-if="preview.kind === 'audio' && mediaUrl"
+        ref="player"
+        class="file-preview-audio"
+        :src="mediaUrl"
+        :aria-label="name ?? '音频预览'"
+        controls
+        preload="metadata"
+        @error="mediaFailed"
+      />
     </template>
-  </el-card>
+  </SectionPanel>
 </template>
 
 <style scoped>
-.file-preview { min-width: 0; }
-.file-preview-message { margin: 0; color: var(--el-text-color-secondary); overflow-wrap: anywhere; }
-.file-preview-message :deep(.el-progress) { margin-top: 8px; }
-.file-preview-image, .file-preview-video {
+.file-preview {
+  min-width: 0;
+}
+.file-preview-message {
+  margin: 0;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.file-preview-message :deep([data-slot='progress']) {
+  margin-top: 8px;
+}
+.file-preview-image,
+.file-preview-video {
   display: block;
   width: 100%;
   max-height: min(60vh, 600px);
   object-fit: contain;
 }
-.file-preview-video { background: var(--el-color-black); }
-.file-preview-audio { display: block; width: 100%; }
-.file-preview-compact .file-preview-image, .file-preview-compact .file-preview-video { max-height: min(45vh, 320px); }
-.markdown-preview { margin: 0; max-height: min(60vh, 600px); overflow: auto; overflow-wrap: anywhere; line-height: 1.55; }
-.file-preview-compact .markdown-preview { max-height: min(45vh, 320px); }
-.markdown-preview :deep(> :first-child) { margin-top: 0; }
-.markdown-preview :deep(> :last-child) { margin-bottom: 0; }
-.markdown-preview :deep(pre) { overflow: auto; padding: 10px; border-radius: 4px; background: var(--el-fill-color-light); }
+.file-preview-video {
+  background: var(--black);
+}
+.file-preview-audio {
+  display: block;
+  width: 100%;
+}
+.file-preview-compact .file-preview-image,
+.file-preview-compact .file-preview-video {
+  max-height: var(--detail-media-height, min(45vh, 320px));
+}
+.markdown-preview {
+  margin: 0;
+  max-height: min(60vh, 600px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.file-preview-compact .markdown-preview {
+  max-height: var(--detail-text-height, min(45vh, 320px));
+}
+.markdown-preview :deep(> :first-child) {
+  margin-top: 0;
+}
+.markdown-preview :deep(> :last-child) {
+  margin-bottom: 0;
+}
+.markdown-preview :deep(pre) {
+  overflow: auto;
+  padding: 10px;
+  border-radius: 4px;
+  background: var(--muted);
+}
 .markdown-preview :deep(blockquote) {
   margin-inline: 0;
   padding-inline: 12px;
-  border-inline-start: 3px solid var(--el-border-color);
-  color: var(--el-text-color-secondary);
+  border-inline-start: 3px solid var(--border);
+  color: var(--muted-foreground);
 }
-.markdown-preview :deep(table) { border-collapse: collapse; }
-.markdown-preview :deep(th), .markdown-preview :deep(td) { padding: 4px 8px; border: 1px solid var(--el-border-color); }
-.markdown-preview + .file-preview-message { margin-top: 8px; }
+.markdown-preview :deep(table) {
+  border-collapse: collapse;
+}
+.markdown-preview :deep(th),
+.markdown-preview :deep(td) {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+}
+.markdown-preview + .file-preview-message {
+  margin-top: 8px;
+}
 </style>

@@ -104,8 +104,8 @@ def test_title_bar_and_custom_tray(tmp_path, monkeypatch, mode, enabled, tray_av
                 check_menu_visibility(False)
                 assert main.tray.registered and not native_menus
             click(main, '[data-view="settings"]')
-            host.wait(lambda: main.evaluate("Boolean(document.querySelector('.settings-page .el-switch'))"), "settings")
-            click(main, '.settings-page .el-switch')
+            host.wait(lambda: main.evaluate("Boolean(document.querySelector('#behavior [role=switch]'))"), "settings")
+            click(main, '#behavior [role=switch]')
             host.wait(lambda: setting(enabled), "change takes effect without restart")
             click(main, '.title-bar [aria-label="最大化"]')
             host.wait(lambda: win32.is_maximized(main.hwnd), "maximize")
@@ -122,6 +122,19 @@ def test_title_bar_and_custom_tray(tmp_path, monkeypatch, mode, enabled, tray_av
             assert not main.tray.hidden and win32.is_visible(main.hwnd)
             assert main.tray.registered == tray_available
             main.control("unminimize", None)
+            click(main, '[data-preset="paper"]')
+            host.wait(lambda: tray.evaluate('document.documentElement.dataset.palette === "paper"'), "tray uses preset")
+            main.evaluate("""(() => {
+              const picker = document.querySelector('input[aria-label="强调色"]');
+              picker.value = '#753ba8';
+              picker.dispatchEvent(new Event('input', {bubbles: true}));
+            })(); null""")
+            host.wait(lambda: tray.evaluate('document.documentElement.dataset.palette === "custom"'), "tray uses custom color")
+            click(main, '[data-preset="mint"]')
+            click(main, '[data-preset="custom"]')
+            assert main.evaluate("""document.querySelector('input[aria-label="强调色"]').value === '#753ba8'""")
+            click(main, '[aria-label="紧凑布局"]')
+            host.wait(lambda: tray.evaluate('document.documentElement.classList.contains("compact")'), "tray density")
             click(main, '.settings-page input[value="dark"]')
             host.wait(lambda: tray.evaluate('document.documentElement.classList.contains("dark")'), "dark tray theme")
             click(main, '.settings-page input[value="light"]')

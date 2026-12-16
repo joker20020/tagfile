@@ -156,28 +156,28 @@ def test_file_context_menu_and_sidebar(mode, tmp_path, windows_host):
                   "collapsed sidebar has no horizontal overflow")
         command(original, "rename")
         host.wait(lambda: visible('input[aria-label="新名称"]'), "rename has a name-only input")
-        click('.el-dialog__headerbtn')
+        click('[data-slot=dialog-close]')
         host.wait(lambda: not visible('input[aria-label="新名称"]'), "close rename")
         command(original, "move")
         host.wait(lambda: visible('input[aria-label="目标文件夹"]'), "move has a destination folder input")
-        click('.el-dialog__headerbtn')
+        click('[data-slot=dialog-close]')
         host.wait(lambda: not visible('input[aria-label="目标文件夹"]'), "close move")
         command(original, "analyze")
-        host.wait(lambda: visible('.el-dialog [aria-label="分析范围"]'), "open AI analysis from the file")
+        host.wait(lambda: visible('[data-slot=dialog-content] [aria-label="分析范围"]'), "open AI analysis from the file")
         assert visible('.file-view') and not visible('.tool-view .ai-view')
-        assert window.evaluate('document.querySelector(\'.el-dialog [aria-label="分析范围"]\').textContent.includes("计划.txt")')
-        window.evaluate('Array.from(document.querySelectorAll(".el-dialog__headerbtn")).find(e => e.getClientRects().length).click(); null')
-        host.wait(lambda: not visible('.el-dialog [aria-label="分析范围"]'), "close contextual analysis")
+        assert window.evaluate('document.querySelector(\'[data-slot=dialog-content] [aria-label="分析范围"]\').textContent.includes("计划.txt")')
+        window.evaluate('Array.from(document.querySelectorAll("[data-slot=dialog-close]")).find(e => e.getClientRects().length).click(); null')
+        host.wait(lambda: not visible('[data-slot=dialog-content] [aria-label="分析范围"]'), "close contextual analysis")
         command(original, "copy")
-        host.wait(lambda: visible('.el-notification'), "an operation toast appears")
+        host.wait(lambda: visible('[data-sonner-toast]'), "an operation toast appears")
         command(archive, "paste")
         host.wait(lambda: (target / "计划.txt").is_file(), "paste copies into the right-clicked directory")
         assert (root / "计划.txt").is_file()
-        host.wait(lambda: not visible('.el-notification'), "operation toast dismisses automatically")
+        host.wait(lambda: not visible('[data-sonner-toast]'), "operation toast dismisses automatically")
 
         command(original, "cut")
         command(archive, "paste")
-        host.wait(lambda: visible('.el-notification.error'), "moving onto a same-name entry is reported")
+        host.wait(lambda: visible('[data-sonner-toast][data-type=error]'), "moving onto a same-name entry is reported")
         assert (root / "计划.txt").is_file()
         with_new_name = root / "记录.txt"
         with_new_name.write_text("other", encoding="utf-8")
@@ -192,30 +192,30 @@ def test_file_context_menu_and_sidebar(mode, tmp_path, windows_host):
         window.evaluate(f"document.querySelector({json.dumps(archive)}).dispatchEvent(new MouseEvent('dblclick', {{bubbles: true}})); null")
         host.wait(lambda: visible(archived_plan), "open destination folder")
         command(archived_plan, "recycle")
-        host.wait(lambda: visible('.el-message-box__btns .el-button--primary'), "confirm recoverable deletion")
-        click('.el-message-box__btns .el-button--primary')
+        host.wait(lambda: visible('[data-confirm]'), "confirm recoverable deletion")
+        click('[data-confirm]')
         host.wait(lambda: not (target / "计划.txt").exists(), "delete the selected file")
         assert (root / "计划.txt").is_file()
         host.wait(idle, "recycle action complete")
         click('[aria-label="更多空间操作"]')
         host.wait(lambda: window.evaluate('''(() => {
-          const item = [...document.querySelectorAll(".el-dropdown-menu__item")]
+          const item = [...document.querySelectorAll("[role=menuitem]")]
             .find(node => node.textContent.trim() === "回收区" && node.getClientRects().length);
           if (!item) return false;
           item.click();
           return true;
         })()'''), "open the recycle bin")
         host.wait(lambda: window.evaluate('''(() => {
-          const button = [...document.querySelectorAll(".el-dialog button")]
+          const button = [...document.querySelectorAll("[data-slot=dialog-content] button")]
             .find(node => node.textContent.trim() === "永久删除" && node.getClientRects().length);
           if (!button) return false;
           button.click();
           return true;
         })()'''), "choose permanent deletion")
-        host.wait(lambda: window.evaluate('document.querySelector(".el-message-box__btns .el-button--primary")?.textContent.includes("永久删除")'),
+        host.wait(lambda: window.evaluate('document.querySelector("[data-confirm]")?.textContent.includes("永久删除")'),
                   "confirm permanent deletion")
-        click('.el-message-box__btns .el-button--primary')
-        host.wait(lambda: window.evaluate('[...document.querySelectorAll(".el-dialog")].some(node => node.textContent.includes("回收区为空"))'),
+        click('[data-confirm]')
+        host.wait(lambda: window.evaluate('[...document.querySelectorAll("[data-slot=dialog-content]")].some(node => node.textContent.includes("回收区为空"))'),
                   "the permanently deleted record is gone")
         assert (root / "计划.txt").is_file()
 
@@ -247,7 +247,7 @@ def test_panes_open_different_workspaces_and_transfer_entries(mode, tmp_path, wi
 
         def choose_right():
             return window.evaluate('''(() => {
-              const option = [...document.querySelectorAll(".el-select-dropdown__item")]
+              const option = [...document.querySelectorAll("[role=option]")]
                 .find(node => node.textContent.trim() === "项目乙" && node.getClientRects().length);
               if (!option) return false;
               option.click();
@@ -259,7 +259,8 @@ def test_panes_open_different_workspaces_and_transfer_entries(mode, tmp_path, wi
         host.wait(lambda: visible(left_item) and visible('[aria-label="右栏工作空间"]'), "both workspace selectors")
         host.wait(lambda: window.evaluate('document.querySelector(".file-view").getAttribute("aria-busy") === "false"'),
                   "workspace initialization complete")
-        click('[data-pane="right"] .pane-workspace .el-select__wrapper')
+        window.evaluate("""document.querySelector('[data-pane="right"] .pane-workspace [role=combobox]')
+                      .dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true})); null""")
         host.wait(choose_right, "select a different workspace in the right pane")
         host.wait(lambda: visible(right_item), "right pane displays project B")
         host.wait(lambda: window.evaluate('document.querySelector(".file-view").getAttribute("aria-busy") === "false"'),

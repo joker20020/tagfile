@@ -62,7 +62,7 @@ def test_video_analysis_ui_approves_only_the_current_preview_range(mode, tmp_pat
             }})()"""), selector)
 
         def button(title):
-            return f"[...document.querySelectorAll('.el-dialog .ai-view button')].find(button => button.textContent.trim() === {json.dumps(title)})"
+            return f"[...document.querySelectorAll('[data-slot=dialog-content] .ai-view button')].find(button => button.textContent.trim() === {json.dumps(title)})"
 
         def set_seconds(label, value):
             window.evaluate("""(() => {
@@ -75,7 +75,7 @@ def test_video_analysis_ui_approves_only_the_current_preview_range(mode, tmp_pat
         click("document.querySelector('[data-pane=left] [data-entry-path=\"clip.mp4\"]')")
         host.wait(lambda: window.evaluate('document.querySelector(\'[data-pane=left] [aria-label="条目详情"]\')?.disabled === false'),
                   "video entry selected")
-        click("document.querySelector('[data-pane=left] [aria-label=\"AI 分析\"]')")
+        click("document.querySelector('.app-header [aria-label=\"AI 分析\"]')")
         host.wait(lambda: window.evaluate('Boolean(document.querySelector(".video-range"))'), "video clip controls")
         assert window.evaluate('document.querySelector(\'input[aria-label="视频结束秒数"]\').value') == "120"
         set_seconds("视频结束秒数", 150)
@@ -90,7 +90,7 @@ def test_video_analysis_ui_approves_only_the_current_preview_range(mode, tmp_pat
         })()"""), "two distinct frame thumbnails rendered")
         assert previews[0]["clip"] == {"start": 12.5, "end": 23}
         assert window.evaluate(f"({button('开始分析')}).disabled")
-        click("document.querySelector('.ai-approval input')")
+        click("document.querySelector('.ai-approval [role=checkbox]')")
         set_seconds("视频结束秒数", 24.25)
         host.wait(lambda: not window.evaluate('Boolean(document.querySelector(".ai-approval"))'), "invalidate prior consent")
         assert not submissions
@@ -99,7 +99,7 @@ def test_video_analysis_ui_approves_only_the_current_preview_range(mode, tmp_pat
         host.wait(lambda: window.evaluate('document.querySelector(".preview-video")?.textContent.includes("00:23.75")'),
                   "new video frame preview")
         assert window.evaluate(f"({button('开始分析')}).disabled")
-        click("document.querySelector('.ai-approval input')")
+        click("document.querySelector('.ai-approval [role=checkbox]')")
         click(button("开始分析"))
         host.wait(lambda: bool(submissions), "submit approved video frames")
         assert submissions[0]["clip"] == previews[1]["clip"] == {"start": 12.5, "end": 24.25}

@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import EmptyState from '@/components/desktop/EmptyState.vue'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { HardDrive } from '@lucide/vue'
 interface Workspace {
   id: string
   name: string
@@ -16,29 +20,49 @@ const emit = defineEmits<{
 
 <template>
   <section class="workspace-settings" aria-label="工作空间管理">
+    <h1>工作空间</h1>
     <header class="workspace-settings-header">
-      <el-text type="info">移动盘断开后仍保留登记，可以重新定位。</el-text>
-      <el-button :disabled="busy" @click="emit('refresh')">刷新状态</el-button>
+      <span class="text-muted-foreground">移动盘断开后仍保留登记，可以重新定位。</span>
+      <Button type="button" size="sm" variant="outline" :disabled="busy" @click="emit('refresh')">刷新状态</Button>
     </header>
-    <el-empty v-if="!workspaces.length" description="暂无已登记的工作空间" :image-size="56" />
+    <EmptyState v-if="!workspaces.length" description="暂无已登记的工作空间" />
     <ul v-else class="workspace-settings-list">
       <li v-for="workspace in workspaces" :key="workspace.id" class="workspace-settings-row">
+        <HardDrive class="size-5 text-primary" />
         <div class="workspace-settings-info">
           <div class="workspace-settings-name">
             <strong :title="workspace.name">{{ workspace.name }}</strong>
-            <el-tag size="small" :type="workspace.available ? 'success' : 'info'">
+            <Badge variant="secondary" :data-tone="workspace.available ? 'success' : 'info'">
               {{ workspace.available ? '在线' : '离线' }}
-            </el-tag>
+            </Badge>
           </div>
-          <el-text class="workspace-settings-path" size="small" type="info" truncated :title="workspace.path">
+          <span class="text-muted-foreground text-xs truncate workspace-settings-path" :title="workspace.path">
             {{ workspace.path }}
-          </el-text>
+          </span>
         </div>
         <div class="workspace-settings-actions">
-          <el-button v-if="!workspace.available" :disabled="busy" :aria-label="`重新定位 ${workspace.name}`"
-                     @click="emit('locate', workspace.id)">重新定位</el-button>
-          <el-button :disabled="busy" :aria-label="`从列表移除 ${workspace.name}`" type="danger" plain
-                     @click="emit('forget', workspace.id)">从列表移除</el-button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            v-if="!workspace.available"
+            :disabled="busy"
+            :aria-label="`重新定位 ${workspace.name}`"
+            @click="emit('locate', workspace.id)"
+          >
+            重新定位
+          </Button>
+          <Button
+            class="text-destructive"
+            type="button"
+            size="sm"
+            variant="ghost"
+            :disabled="busy"
+            :aria-label="`从列表移除 ${workspace.name}`"
+            @click="emit('forget', workspace.id)"
+          >
+            从列表移除
+          </Button>
         </div>
       </li>
     </ul>
@@ -62,7 +86,7 @@ const emit = defineEmits<{
 }
 
 .workspace-settings-row {
-  border-top: 1px solid var(--el-border-color-light);
+  border-top: 1px solid var(--border);
   padding: 12px 0;
 }
 

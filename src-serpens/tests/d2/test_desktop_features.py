@@ -51,8 +51,8 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
             host.wait(lambda: window.evaluate(f'Boolean(document.querySelector(\'[role="combobox"][aria-label="{control}"]\'))'),
                       f"select {control}")
             window.evaluate(f'''document.querySelector('[role="combobox"][aria-label="{control}"]')
-                                .closest('.el-select').querySelector('.el-select__wrapper').click(); null''')
-            click('.el-select-dropdown__item', label)
+                                .dispatchEvent(new KeyboardEvent('keydown', {{key:'Enter', bubbles:true}})); null''')
+            click('[role=option]', label)
 
         click('[data-pane="left"] .entry-button', "archive.taglink", "dblclick")
         click('[data-pane="left"] .entry-button[data-entry-path="archive.taglink/trip"]', "trip", "dblclick")
@@ -62,7 +62,7 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
         click('[data-pane="left"] .entry-button[data-entry-path="archive.taglink/trip/外部记录.txt"]', "外部记录.txt", "dblclick")
         host.wait(lambda: opened == [external / "trip" / "外部记录.txt"], "double-click opens the original file")
         assert not (folder / "archive").exists()
-        click('[data-pane="left"] .pane-breadcrumb .el-button', "space")
+        click('[data-pane="left"] .pane-breadcrumb button', "space")
         click('[data-pane="left"] .entry-button', "photos.txt")
         inspect()
 
@@ -77,11 +77,11 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
         host.wait(lambda: window.evaluate('document.querySelector(\'[data-pane="left"] .pane-breadcrumb\')?.textContent.includes("archive")'),
                   "double-click navigates while the detail panel is open")
         assert window.evaluate('Boolean(document.querySelector(".entry-panel"))')
-        click('[data-pane="left"] .pane-breadcrumb .el-button', "space")
+        click('[data-pane="left"] .pane-breadcrumb button', "space")
         click('[data-pane="left"] .entry-button', "photos.txt")
         close_inspector()
         click(".catalog-toggle", "标签库")
-        click('[aria-label="标签库"] [role="tab"]', "目录标签")
+        click('[aria-label="标签库"] [role="tab"]', "目录标签", "mousedown")
         host.wait(lambda: window.evaluate('document.querySelector(".catalog-tabs code")?.textContent === ".ts/tsl.json"'),
                   "TagSpaces current-directory label source")
         tagspaces = folder / ".ts"
@@ -92,8 +92,8 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
         click('[aria-label="标签库"] button', "刷新当前目录标签")
         host.wait(lambda: window.evaluate('document.querySelector(".location-group")?.textContent.includes("本地标签")'),
                   "refresh the current directory's TagSpaces groups")
-        click('[aria-label="标签库"] [role="tab"]', "字段与设置")
-        click('[aria-label="标签库"] .el-collapse-item__header', "自定义字段定义")
+        click('[aria-label="标签库"] [role="tab"]', "字段与设置", "mousedown")
+        click('[aria-label="标签库"] [data-slot=accordion-trigger]', "自定义字段定义")
         click('[aria-label="标签库"] button', "评分")
         choose_option('字段类型', '数字')
         click('[aria-label="标签库"] button', "预览字段变更")
@@ -106,7 +106,7 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
                   "field conversion applied")
         [committed] = store.list_entries("", 0, 10, "photos.txt")["entries"]
         assert committed["fields"]["评分"] == 17
-        click('[aria-label="标签库"] [role="tab"]', "智能标签")
+        click('[aria-label="标签库"] [role="tab"]', "智能标签", "mousedown")
         choose_option('智能标签类型', '地理坐标')
         host.wait(lambda: window.evaluate('Boolean(document.querySelector(".geo-map svg"))'), "offline map")
         window.evaluate("""(() => {
@@ -170,7 +170,7 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path, wi
         host.wait(lambda: main.evaluate('document.documentElement.classList.contains("dark")'), "dark appearance")
         click('.dual-toggle')
         host.wait(lambda: not visible('[data-pane="right"]'), "narrow single pane")
-        click('.el-segmented__item:has([aria-label="网格"])')
+        click('button[aria-label="网格"]')
         host.wait(lambda: visible('.pane-grid'), "narrow file grid")
         dimensions = '''Array.from(document.querySelectorAll('.app-header, .file-view, .file-pane'))
                          .map(element => [element.className, element.scrollWidth, element.clientWidth])'''
@@ -182,7 +182,40 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path, wi
         click('[data-view="workspaces"]')
         host.wait(lambda: visible('.workspace-settings-row'), "registered workspace displayed")
         click('[aria-label="从列表移除 资料"]')
-        host.wait(lambda: visible('.el-message-box'), "remove workspace confirmation")
-        click('.el-message-box__btns .el-button--primary')
+        host.wait(lambda: visible('.confirmation'), "remove workspace confirmation")
+        click('[data-confirm]')
         host.wait(lambda: not visible('.workspace-settings-row'), "workspace removed from registry view")
         assert (folder / "项目笔记.txt").read_text(encoding="utf-8") == "任务记录"
+
+
+@pytest.mark.parametrize("mode", ["brownfield", "isolation"])
+@pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
+def test_virtual_files_grid_and_compact_rows(mode, tmp_path, windows_host):
+    from PIL import Image
+
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    Image.new("RGB", (600, 400), "blue").save(folder / "00.png")
+    for number in range(1, 98):
+        (folder / f"{number:02}.txt").write_text(str(number))
+    device = tmp_path / "device"
+    WorkspaceRegistry(device).open(folder)
+    with windows_host(create_app(device_dir=device), visible=True) as host:
+        main = host.windows["main"]
+
+        def wait(expression):
+            host.wait(lambda: main.evaluate(expression), expression)
+
+        wait("!!document.querySelector('[data-pane=left] .file-glyph img')?.naturalWidth")
+        assert main.evaluate("document.querySelectorAll('[data-pane=left] .entry-button').length < 98")
+        main.evaluate("document.querySelector('[data-pane=left] .entries').scrollTop = 5000; null")
+        wait("""!!document.querySelector('[data-pane=left] [data-entry-path="97.txt"]')""")
+        main.evaluate("document.querySelector('[data-view=settings]').click(); null")
+        wait("""!!document.querySelector('[aria-label="紧凑布局"]')""")
+        main.evaluate("""document.querySelector('[aria-label="紧凑布局"]').click(); null""")
+        main.evaluate("document.querySelector('[data-view=files]').click(); null")
+        wait("document.querySelector('.pane-list .file-entry')?.offsetHeight === 31")
+        main.evaluate("""document.querySelector('button[aria-label="网格"]').click(); null""")
+        wait("document.querySelectorAll('[data-pane=left] .pane-grid .entry-button').length === 98")
+        assert main.evaluate("localStorage.getItem('tagfile-layout') === '网格'")
+        assert main.evaluate("JSON.parse(localStorage.getItem('tagfile.appearance.v1')).compact")

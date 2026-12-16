@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { Button } from '@/components/ui/button'
 import { onMounted, onUnmounted, ref } from 'vue'
-import { Monitor, SwitchButton } from '@element-plus/icons-vue'
+import { Monitor, Power as SwitchButton } from '@lucide/vue'
 import { dismissMenu, exitApp, restoreMainWindow } from '@serpens-app/api/tray'
 import { getCurrentWindow } from '@serpens-app/api/window'
 import { useTheme } from '../services/theme'
@@ -12,7 +13,11 @@ const error = ref(false)
 let stopClose: (() => Promise<void>) | undefined
 
 async function run(action: () => Promise<void>) {
-  try { await action() } catch { error.value = true }
+  try {
+    await action()
+  } catch {
+    error.value = true
+  }
 }
 function onKey(event: KeyboardEvent) {
   if (event.key === 'Escape') void run(dismissMenu)
@@ -32,7 +37,7 @@ onMounted(async () => {
   window.addEventListener('focus', focusMenu)
   window.addEventListener('keydown', onKey)
   // Keep the dedicated popup alive when Alt+F4 is pressed over it.
-  stopClose = await getCurrentWindow().onCloseRequested(async event => {
+  stopClose = await getCurrentWindow().onCloseRequested(async (event) => {
     await event.preventDefault()
     await run(dismissMenu)
   })
@@ -46,21 +51,55 @@ onUnmounted(() => {
 
 <template>
   <section ref="menu" class="tray-menu" aria-label="Tagfile 托盘菜单" @contextmenu.prevent>
-    <div class="tray-brand"><img :src="logo" alt=""><strong>{{ error ? '操作失败，请重试' : 'Tagfile' }}</strong></div>
-    <el-button text :icon="Monitor" @click="run(restoreMainWindow)">打开主窗口</el-button>
-    <el-divider />
-    <el-button text :icon="SwitchButton" @click="run(exitApp)">退出 Tagfile</el-button>
+    <div class="tray-brand">
+      <img :src="logo" alt="" />
+      <strong>{{ error ? '操作失败，请重试' : 'Tagfile' }}</strong>
+    </div>
+    <Button type="button" size="sm" variant="ghost" @click="run(restoreMainWindow)">
+      <Monitor />
+      打开主窗口
+    </Button>
+    <hr />
+    <Button type="button" size="sm" variant="ghost" @click="run(exitApp)">
+      <SwitchButton />
+      退出 Tagfile
+    </Button>
   </section>
 </template>
 
 <style scoped>
 .tray-menu {
-  display: flex; flex-direction: column; height: 100%; padding: 6px; box-sizing: border-box;
-  background: var(--el-bg-color-overlay); border: 1px solid var(--el-border-color); user-select: none;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 6px;
+  box-sizing: border-box;
+  background: var(--popover);
+  border: 1px solid var(--border);
+  user-select: none;
 }
-.tray-brand { display: flex; align-items: center; gap: 8px; padding: 0 10px; height: 32px; font-size: 13px; }
-.tray-brand img { width: 18px; height: 18px; }
-.el-button { flex: 1; justify-content: flex-start; font-size: 13px; }
-.el-button :deep(.el-icon) { font-size: 16px; margin-right: 4px; }
-.el-divider { margin: 4px 0; }
+.tray-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  height: 32px;
+  font-size: 13px;
+}
+.tray-brand img {
+  width: 18px;
+  height: 18px;
+}
+button {
+  flex: 1;
+  justify-content: flex-start;
+  font-size: 13px;
+}
+button :deep(.glyph) {
+  font-size: 16px;
+  margin-right: 4px;
+}
+hr {
+  margin: 4px 0;
+}
 </style>

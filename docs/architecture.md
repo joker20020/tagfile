@@ -36,7 +36,7 @@
 | 层 | 选型 | 在 Tagfile 中承担的职责 |
 | --- | --- | --- |
 | 桌面宿主与 IPC | **Serpens、Win32、Microsoft Edge WebView2** | 复用 Serpens 的原生窗口、文档会话、权限和 Bridge。前端通过 `invoke` 发命令，通过 `listen` 接收进度和目录变更。 |
-| 界面 | **Vue 3、Element Plus、TypeScript、Vite** | 文件视图、标签面板、工作空间和设置页共享 Element Plus 组件。主题含跟随系统、浅色和深色，在当前设备保存。Vite 将界面编译为静态资源，由 Serpens 在 WebView2 中加载。[Vue 与 TypeScript](https://vuejs.org/guide/typescript/overview.html) · [Vite 静态构建](https://vite.dev/guide/build) |
+| 界面 | **Vue 3、TypeScript、shadcn-vue、Tailwind CSS 4、Vite** | 在 `src/components/ui` 维护 [shadcn-vue 组件源码](https://www.shadcn-vue.com/docs/installation/manual)，由 Reka UI 提供下拉、焦点和分栏交互，Lucide 提供图标。文件列表超过 40 行时使用 TanStack Virtual。主窗口和托盘通过本机存储共享明暗模式、主题配色、圆角与布局密度。Vite 构建静态资源，由 Serpens 在 WebView2 中加载。 |
 | 应用核心与文件操作 | **CPython 3.12 x64、pathlib、os、shutil、Win32 API** | Python 实现扫描和文件操作。Windows 适配层接入原生目录选择器、系统默认打开及 `ReadDirectoryChangesW` 变更通知。通知溢出后按目录重扫。[Windows 目录变更通知](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-readdirectorychangesw) |
 | 本地存储与搜索 | **SQLite（Python sqlite3）、UTF-8 JSON** | SQLite 为目录、标签和自定义字段建立本机查询索引。JSON 保存工作空间的可移植记录、链接及变更历史。实际文件保留在用户的目录结构中。 |
 | 设备同步 | **Python 后台线程与有界作业、TCP、双向 TLS、cryptography、SHA-256** | Tagfile 自研协议交换变更记录和文件分块，负责设备授权、断点续传和离线合并。标准库 `ssl` 承担传输加密，cryptography 处理身份密钥和变更签名。 |

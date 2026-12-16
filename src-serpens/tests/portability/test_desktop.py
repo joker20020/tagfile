@@ -61,11 +61,11 @@ def test_workspace_round_trip_in_webkit(native, request, tmp_path):
         assert not main.evaluate('document.querySelector(".entries").textContent.includes("Ubuntu样本")')
         show_folder(host, None, choose=True)
         assert main.evaluate(f"{ACTIVE} === {json.dumps(str(second))}")
-        main.evaluate('document.querySelector(".workspace-picker .el-select__wrapper").click(); null')
-        host.wait(lambda: main.evaluate('''Boolean([...document.querySelectorAll(".workspace-options .el-select-dropdown__item")]
+        main.evaluate('document.querySelector(".workspace-picker").dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true})); null')
+        host.wait(lambda: main.evaluate('''Boolean([...document.querySelectorAll(".workspace-options [role=option]")]
                     .find(item => item.getClientRects().length && item.textContent.trim() === %s))''' % json.dumps(first.name)),
                   "workspace options")
-        main.evaluate('''[...document.querySelectorAll(".workspace-options .el-select-dropdown__item")]
+        main.evaluate('''[...document.querySelectorAll(".workspace-options [role=option]")]
                     .find(item => item.textContent.trim() === %s).click(); null''' % json.dumps(first.name))
         show_folder(host, first)
 
