@@ -1619,7 +1619,7 @@ wheels = [
 
 [[package]]
 name = "tagfile"
-version = "0.3.6"
+version = "0.3.7"
 source = { virtual = "." }
 dependencies = [
     { name = "agentscope" },

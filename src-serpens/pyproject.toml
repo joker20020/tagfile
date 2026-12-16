@@ -1,6 +1,6 @@
 [project]
 name = "tagfile"
-version = "0.3.6"
+version = "0.3.7"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "serpens-desktop==0.5.0",
