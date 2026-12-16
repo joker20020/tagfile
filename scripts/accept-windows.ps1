@@ -118,8 +118,8 @@ function Read-Checkout([string]$Directory) {
 function Build-Candidate {
     $report.source = [ordered]@{
         tagfile = Read-Checkout $repo
-        serpens = 'serpens-desktop==0.4.2'
-        updater = 'serpens-updater==0.1.1'
+        serpens = 'serpens-desktop==0.5.0'
+        updater = 'serpens-updater==0.1.2'
         python_lock_sha256 = Get-Sha256 (Join-Path $source 'uv.lock')
         frontend_lock_sha256 = Get-Sha256 (Join-Path $repo 'package-lock.json')
     }
@@ -151,6 +151,9 @@ function Build-Candidate {
         }
 
         $dist = Join-Path $runDir 'dist'
+        # The installer build discards its staging directory after NSIS finishes.
+        Assert-Command 'bundle' $npm @('--prefix', $repo, 'run', 'serpens', '--', 'build', '--mode', $Mode,
+                                       '--format', 'bundle', '--output', $dist)
         Assert-Command 'build' $npm @('--prefix', $repo, 'run', 'serpens', '--', 'build', '--mode', $Mode,
                                       '--format', 'installer', '--output', $dist)
         $archives = @(Get-ChildItem -LiteralPath $dist -File -Filter '*-setup.exe')
@@ -225,7 +228,19 @@ function Test-PrivateRuntime([string]$Directory, [string]$Label) {
         -not $result.checks.vue_mounted -or -not $result.checks.bridge_ready) {
         throw 'Native verification did not confirm the private runtime, manifest, Vue and Bridge.'
     }
-    if ($result.checks.window_icon) {
+    if ($Label -eq 'bundle') {
+        if ($manifest.python_build.mode -ne 'cython' -or $manifest.python_build.compiled_modules -lt 1 -or
+            @(Get-ChildItem -LiteralPath (Join-Path $Directory 'app\tagfile') -Recurse -File -Filter '*.py').Count) {
+            throw 'Expected native application modules without Tagfile Python sources.'
+        }
+        $report.checks['bundle-native'] = 'passed'
+    }
+    if ($manifest.python_build.mode -eq 'cython') {
+        $probe = Join-Path $PSScriptRoot 'verify-bundle.py'
+        $guiPython = Join-Path $Directory 'runtime/pythonw.exe'
+        $report.checks["$Label-features"] = Invoke-PrivateLauncher $guiPython $probe '' "$Label-features"
+    }
+    if ($result.checks.window_icon -and $Label -ne 'bundle') {
         $icon = Join-Path $Directory 'app\icons\tagfile.ico'
         $entry = Get-ItemProperty -LiteralPath $registration
         $shell = New-Object -ComObject WScript.Shell
@@ -249,15 +264,18 @@ function Invoke-Installer([string]$Archive, [switch]$Upgrade) {
 
 function Get-RegisteredBundle {
     $entry = Get-ItemProperty -LiteralPath $registration
+    $parent = Split-Path -Parent $entry.BundleDirectory
+    $legacy = $parent -eq $destination -and (Split-Path -Leaf $entry.BundleDirectory) -match '^payload-[a-f0-9]+$'
     if ($entry.InstallLocation -ne $destination -or
-        (Split-Path -Parent $entry.BundleDirectory) -ne $destination -or
+        (-not $legacy -and $parent -ne (Join-Path $destination 'versions')) -or
         -not (Test-Path -LiteralPath $shortcut -PathType Leaf)) {
         throw 'The installer registered an unexpected location or did not create the Start menu shortcut.'
     }
     $shell = New-Object -ComObject WScript.Shell
     $target = $shell.CreateShortcut($shortcut).TargetPath
-    if ($target -ne (Join-Path $entry.BundleDirectory 'runtime\pythonw.exe')) {
-        throw 'The Start menu shortcut does not target the installed private interpreter.'
+    $expected = if ($legacy) { Join-Path $entry.BundleDirectory 'runtime\pythonw.exe' } else { Join-Path $destination 'tagfile.exe' }
+    if ($target -ne $expected -or -not (Test-Path -LiteralPath $expected -PathType Leaf)) {
+        throw 'The Start menu shortcut does not target the installed application launcher.'
     }
     return $entry.BundleDirectory
 }

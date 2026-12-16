@@ -3,8 +3,8 @@ name = "tagfile"
 version = "0.3.6"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "serpens-desktop==0.4.2",
-    "serpens-updater==0.1.1",
+    "serpens-desktop==0.5.0",
+    "serpens-updater==0.1.2",
     "agentscope>=2.0.10,<2.1",
     "av>=19,<20",
     "keyring>=25",
@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=9"]
+dev = ["cython>=3.1,<4", "pytest>=9", "setuptools>=75"]
 
 [tool.uv]
 no-build-package = ["serpens-desktop", "serpens-updater"]

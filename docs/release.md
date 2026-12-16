@@ -1,12 +1,20 @@
 # Tagfile 稳定版发行
 
-桌面运行时和更新插件由 uv 从 PyPI 安装，分别锁定为 `serpens-desktop==0.4.2` 和 `serpens-updater==0.1.1`。两者仅使用已发布的 wheel，Windows x64 WebView2 Loader 随框架 wheel 提供。前端使用 npm 的 `@serpens-app/cli@0.4.2`、`@serpens-app/api@0.4.2` 和 `@serpens-app/plugin-updater@0.1.1`。
+桌面运行时和更新插件由 uv 从 PyPI 安装，分别锁定为 `serpens-desktop==0.5.0` 和 `serpens-updater==0.1.2`。两者仅使用已发布的 wheel，Windows x64 WebView2 Loader 随框架 wheel 提供。前端使用 npm 的 `@serpens-app/cli@0.5.0`、`@serpens-app/api@0.5.0` 和 `@serpens-app/plugin-updater@0.1.2`。
+
+## 原生构建和安装包验收
+
+在构建机上用 `uv sync --project src-serpens --locked` 安装锁定的 Cython 与 setuptools。Windows 需要带头文件和导入库的 CPython 3.12 x64、MSVC x64、Windows SDK 与 NSIS。Ubuntu 需要安装 `build-essential python3-dev`。可先用 `npm run serpens -- doctor` 检查编译器。
+
+Windows 交互安装支持简体中文和英文，沿用当前用户安装范围。开始菜单指向安装根目录的 `tagfile.exe`。活动版本位于 `versions/<版本>-<哈希>`。旧安装的 `payload-<哈希>` 目录仍可作为升级起点。发布前须在独立测试账户验证上一稳定版到新版本的升级。
+
+使用 `./scripts/accept-windows.ps1 -Mode brownfield` 或 `-Mode isolation` 分别生成目录包和 NSIS 安装包。脚本用包内 Python 检查桌面启动、原生模块、标签读写、PDF 提取和视频抽帧。仅在干净的测试账户加 `-Install` 做临时安装、重装保护和卸载验证。开发构建默认关闭在线更新。
 
 ## 检查更新与下载
 
 「设置 → 应用更新」显示当前安装版本，并提供项目仓库和发布页链接。只有启用稳定更新的发行构建才会检查更新。下载进度依据安装包的实际写入量计算，校验通过后才能安装。切换到其他页面不影响正在进行的下载。
 
-若提示更新清单不可用或下载失败，可查看[更新插件诊断与复现记录](updater-diagnostics.md)。0.1.1 会在请求时限内对暂时性错误最多重试两次。在同一次运行中，若保留了部分下载且服务端支持范围请求，可点击「继续下载」。服务端若返回完整文件，进度会从头计算。需要手动更新时，选择与本机系统及当前运行模式一致的安装包。
+若提示更新清单不可用或下载失败，可查看[更新插件诊断与复现记录](updater-diagnostics.md)。插件会在请求时限内对暂时性错误最多重试两次。在同一次运行中，若保留了部分下载且服务端支持范围请求，可点击「继续下载」。服务端若返回完整文件，进度会从头计算。需要手动更新时，选择与本机系统及当前运行模式一致的安装包。
 
 ## 配置发行密钥
 

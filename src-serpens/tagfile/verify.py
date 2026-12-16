@@ -18,7 +18,7 @@ def verify(host):
               "tray menu mounted")
     assert not tray.evaluate("Boolean(document.querySelector('#choose-folder'))")
     assert main.evaluate('document.querySelector("#choose-folder").textContent.trim()') in {
-        "打开文件夹", "在左栏打开文件夹", "在右栏打开文件夹",
+        "打开文件夹", "Open folder",
     }
     for window in (main, tray):
         assert window.evaluate("document.querySelector('#serpens-startup')?.hidden === true")

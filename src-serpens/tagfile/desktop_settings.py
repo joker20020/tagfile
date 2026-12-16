@@ -10,7 +10,7 @@ from .workspace.records import read_json, write_json
 
 
 def _minimize_to_taskbar():
-    # With a static menu_window Serpens 0.4 routes Window.minimize() to the tray.
+    # With a static menu_window Serpens routes Window.minimize() to the tray.
     if sys.platform == "win32":
         from .platform.windows import minimize_main_window
         return minimize_main_window()

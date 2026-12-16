@@ -28,3 +28,16 @@ request_timeout_ms = 35000
 [plugins.updater]
 distribution = "serpens-updater"
 enabled = false
+
+[build]
+# NSIS compresses the bundled media, PDF and AI dependencies on a single worker.
+nsis_timeout_seconds = 600
+
+[build.python]
+mode = "cython"
+
+[build.windows.installer]
+languages = ["zh-CN", "en-US"]
+default_language = "zh-CN"
+show_language_selector = true
+install_mode = "currentUser"

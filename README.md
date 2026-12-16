@@ -27,7 +27,7 @@ Tagfile 是一款面向 Windows 11 x64 的桌面文件管理器。打开任意�
 
 ## 从源码运行
 
-使用 Node.js 24、uv 和标准 CPython 3.12。Windows 11 x64 需要 WebView2 Evergreen Runtime，框架已随附 x64 Loader，打包另需 NSIS。Ubuntu 24.04 使用系统 Python 与 GTK 4、WebKitGTK 6.0 的 GI 绑定。
+使用 Node.js 24、uv 和标准 CPython 3.12。Windows 11 x64 需要 WebView2 Evergreen Runtime，框架已随附 x64 Loader，构建安装包需要 NSIS、MSVC x64 和 Windows SDK。Ubuntu 24.04 使用系统 Python 与 GTK 4、WebKitGTK 6.0 的 GI 绑定。
 
 ```powershell
 npm ci
@@ -40,9 +40,9 @@ Ubuntu 请先安装 `python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0`，运行 `uv v
 
 可用 `npm run serpens -- dev --hmr` 启动 Vite 热更新。修改 Python 或桌面配置后需要重启。
 
-uv 按 [uv.lock](src-serpens/uv.lock) 从 PyPI 安装 `serpens-desktop==0.4.2` 和 `serpens-updater==0.1.1` 的预构建 wheel。npm 安装同版本的 Serpens CLI、前端 API 和更新插件。无需克隆框架仓库或准备本地插件文件。
+uv 按 [uv.lock](src-serpens/uv.lock) 从 PyPI 安装 `serpens-desktop==0.5.0` 和 `serpens-updater==0.1.2` 的预构建 wheel。npm 安装同版本的 Serpens CLI、前端 API 和更新插件。无需克隆框架仓库或准备本地插件文件。
 
-`npm ci` 自动应用[媒体策略补丁](patches/@serpens-app+cli+0.4.2.patch)。它只允许播放由本地文件创建的 `blob:` 音视频。禁用安装脚本会导致音视频预览不可用。
+`npm ci` 自动应用[媒体策略补丁](patches/@serpens-app+cli+0.5.0.patch)。它只允许播放由本地文件创建的 `blob:` 音视频。禁用安装脚本会导致音视频预览不可用。
 
 从旧版源码目录升级时，旧脚本生成的 `src-serpens/brownfield/` 和 `src-serpens/isolation/` 可能没有 `.serpens-generated` 标记。首次使用新 CLI 前，将这两个旧输出目录移到项目外保留备份；CLI 将在下一次启动时重新生成所选模式的桌面资源。
 
@@ -53,6 +53,8 @@ uv 按 [uv.lock](src-serpens/uv.lock) 从 PyPI 安装 `serpens-desktop==0.4.2` �
 3. **生成标签与字段建议**。在文件页选中文件后，从工具栏或右键菜单打开「AI 分析」。可在同一窗口配置模型、预览发送内容并确认。任务完成后，可在分析窗口或「AI 助手」中逐项采纳、编辑或拒绝建议。目录后台分析与自动写入按设备和工作空间授权。
 
 ## 测试与构建安装包
+
+默认使用 Cython 将应用后端编译为原生扩展。构建机需要与 Python 3.12 匹配的开发头文件，Ubuntu 还需安装 `build-essential python3-dev`。请在构建环境运行包含开发依赖的 `uv sync --project src-serpens --locked`。终端用户无需安装编译工具。
 
 从仓库根目录运行。原生窗口测试需先为相应模式编译 Vue 资源。Windows 可用 `scripts/accept-windows.ps1` 统一完成两个模式的界面验证、Loader 准备和选定模式的安装包构建。pytest 默认使用框架 wheel 中的 WebView2 Loader，无需配置环境变量。TagSpaces 官方 CLI 往返测试另外读取 `TAGSPACES_CLI_JS`。
 

@@ -10,6 +10,8 @@ import os
 import subprocess
 import sys
 
+from .worker import worker_command
+
 
 MAX_FILE_BYTES = 32 * 1024 * 1024
 MAX_TEXT_BYTES = 10_000
@@ -141,7 +143,7 @@ def _pdf_worker(content):
 def _extract_pdf(content):
     try:
         process = subprocess.run(
-            [sys.executable, os.path.abspath(__file__), "--pdf-worker"], input=content,
+            worker_command(__name__), input=content,
             capture_output=True, timeout=25, check=True,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
@@ -200,7 +202,7 @@ def extract(path, *, clip=None):
     return result
 
 
-if __name__ == "__main__" and sys.argv[1:] == ["--pdf-worker"]:
+def run_worker():
     try:
         value = asdict(_pdf_worker(sys.stdin.buffer.read(MAX_FILE_BYTES + 1)))
     except ExtractionError as err:

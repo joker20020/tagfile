@@ -49,7 +49,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 dpkg
+          sudo apt-get install -y build-essential python3-dev python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0 dpkg
           (cd src-serpens && uv venv --python /usr/bin/python3 --system-site-packages && uv sync --locked --python /usr/bin/python3)
       - run: npm ci
       - run: npm test

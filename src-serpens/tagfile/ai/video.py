@@ -10,6 +10,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from .worker import worker_command
+
 
 VIDEO_FORMATS = {
     ".mp4": "mov", ".m4v": "mov", ".mov": "mov", ".mkv": "matroska", ".webm": "matroska",
@@ -80,7 +82,7 @@ def _run_decoder(path, clip):
     _validate_file(path)
     try:
         process = subprocess.run(
-            [sys.executable, str(Path(__file__).resolve()), str(path), json.dumps(clip)],
+            worker_command(__name__, str(path), json.dumps(clip)),
             capture_output=True, check=True, timeout=35 if clip is not None else 10,
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
@@ -212,7 +214,7 @@ def _decode(path, clip):
     return result
 
 
-if __name__ == "__main__":
+def run_worker():
     try:
         result = _decode(Path(sys.argv[1]), json.loads(sys.argv[2]))
     except (OSError, VideoError) as error:

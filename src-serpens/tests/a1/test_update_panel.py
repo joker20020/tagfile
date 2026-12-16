@@ -135,8 +135,12 @@ def test_update_panel_with_retry_and_progress(mode, tmp_path, monkeypatch):
             wait("document.querySelector('.updates [role=alert]')?.textContent.includes('下载中断')")
             assert attempts.count(url) == 3
             wait("document.querySelector('.update-actions [data-variant=default]')?.textContent.includes('继续下载')")
+            wait("document.querySelector('.update-actions [data-variant=default]')?.disabled === false")
             click(".update-actions [data-variant=default]")
             try:
+                # The interrupted transfer already shows 50%. Wait for the resumed
+                # request itself before checking the range and progress.
+                host.wait(lambda: len(offsets) >= 4, "resumed download request", timeout=8)
                 wait("document.querySelector('.download-progress')?.textContent.includes('50%')")
                 wait("document.querySelector('.download-progress [role=progressbar]')?.getAttribute('aria-valuenow') === '50'")
                 assert offsets == [0] + [len(binary) // 2] * 3 and len(attempts) == 6
