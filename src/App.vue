@@ -74,6 +74,7 @@ import { useTheme } from './services/theme'
 import TitleBar from './components/TitleBar.vue'
 
 import type { Entry, ListAttributes } from '@/types/entry'
+import WorkspaceTabs from '@/components/WorkspaceTabs.vue'
 import FileGlyph from '@/components/FileGlyph.vue'
 import { columns, columnText } from '@/services/columns'
 import ColumnMenu from '@/components/ColumnMenu.vue'
@@ -226,7 +227,7 @@ const visibleSides = computed<Side[]>(() => (dual.value ? ['left', 'right'] : ['
 const currentPane = computed(() => panes[focused.value])
 const spaces = ref<Space[]>([])
 const active = computed(() => currentPane.value.space)
-const hasWorkspace = computed(() => visibleSides.value.some((side) => panes[side].space))
+const hasWorkspace = computed(() => spaces.value.length > 0)
 const view = ref<ViewName>('files')
 const visited = ref(new Set<ViewName>())
 const layout = ref<'list' | 'grid'>('list')
@@ -279,6 +280,11 @@ const columnFields = computed(() => [
 ])
 const fieldName = ref('')
 const fieldValue = ref('')
+watch([() => paneSpaceId(detailSide.value), () => detail.value?.id], () => {
+  tag.value = ''
+  fieldName.value = ''
+  fieldValue.value = ''
+})
 const lastEdit = ref<{ entryId: string; operationId: string } | null>(null)
 const catalogOpen = ref(false)
 const trashOpen = ref(false)
@@ -353,6 +359,7 @@ watch(shortcuts, (values) => {
 })
 
 function onShortcut(event: KeyboardEvent) {
+  if (event.key === 'Delete' && event.target instanceof Element && event.target.closest('.pane-workspace')) return
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
   const target = event.target
   if (
@@ -569,12 +576,12 @@ async function refreshWorkspaceStatus(explicit = false) {
     for (const side of ['left', 'right'] as const) {
       const pane = panes[side]
       const previous = pane.space
-      if (!previous) continue
-      const current = result.workspaces.find((space) => space.id === previous.id)
-      if (!current) {
-        await mountPane(side, null)
-        continue
+      for (const id of [...tabIds[side]]) {
+        if (!result.workspaces.some((space) => space.id === id)) await removeTab(side, id, true)
       }
+      if (!previous || previous.id !== pane.space?.id) continue
+      const current = result.workspaces.find((space) => space.id === previous.id)
+      if (!current) continue
       pane.space = current
       if (previous.available === current.available && previous.path === current.path) continue
       pane.revision++
@@ -606,41 +613,113 @@ async function refreshWorkspaceStatus(explicit = false) {
   }
 }
 
+const tabSides = ['left', 'right'] as const
+const tabIds = reactive<Record<Side, string[]>>({ left: [], right: [] })
+type TabLocation = Pick<Pane, 'directory' | 'link' | 'page' | 'marked' | 'query' | 'appliedQuery'> & {
+  selection?: string
+}
+const locations: Record<Side, Map<string, TabLocation>> = { left: new Map(), right: new Map() }
+const tabDialog = ref(false)
+const tabSide = ref<Side>('left')
+
+function openTabDialog(side: Side) {
+  focused.value = tabSide.value = side
+  tabDialog.value = true
+}
+
+const registeredSpaces = computed(() => new Map(spaces.value.map((space) => [space.id, space])))
+
+function tabSpaces(side: Side) {
+  return tabIds[side].flatMap((id) => registeredSpaces.value.get(id) ?? [])
+}
+
+function saveTabs(side: Side) {
+  try {
+    localStorage.setItem('tagfile.tabs.v1.' + side, JSON.stringify({ ids: tabIds[side], active: paneSpaceId(side) }))
+  } catch {
+    /* Session only. */
+  }
+}
+
+function restoreTabs(side: Side, fallback: string | null) {
+  const known = new Set(spaces.value.map((space) => space.id))
+  try {
+    const saved = JSON.parse(localStorage.getItem('tagfile.tabs.v1.' + side) ?? 'null')
+    if (Array.isArray(saved?.ids)) {
+      const ids = [...new Set<string>(saved.ids)].filter((id) => known.has(id))
+      tabIds[side] = ids
+      return ids.find((id) => id === saved.active) ?? ids[0]
+    }
+    const legacy = localStorage.getItem('tagfile-workspace-' + side)
+    if (legacy && known.has(legacy)) return legacy
+  } catch {
+    /* Use the current workspace when preferences are unavailable. */
+  }
+  return fallback
+}
+
 async function mountPane(side: Side, space: Space | null, directory?: string) {
   finishDrag()
-  Object.assign(panes[side], { ...newPane(space, directory), revision: panes[side].revision + 1 })
-  if (!space?.available) return
+  const pane = panes[side]
+  if (pane.space && tabIds[side].includes(pane.space.id)) {
+    const { directory, link, page, marked, query, appliedQuery } = pane
+    locations[side].set(pane.space.id, { directory, link, page, marked, query, appliedQuery, selection: pane.selected?.id })
+  }
+  const saved = space && locations[side].get(space.id)
+  Object.assign(pane, newPane(space, saved?.directory ?? directory), { revision: pane.revision + 1 })
+  if (space && !tabIds[side].includes(space.id)) tabIds[side].push(space.id)
+  saveTabs(side)
+  if (!space) return
+  locations[side].delete(space.id)
+  if (saved) {
+    pane.page = saved.page
+    pane.query = saved.appliedQuery
+    pane.link = saved.link
+  }
+  if (!space.available) return
   try {
     await load(side)
   } catch (failure) {
-    if (!panes[side].directory) throw failure
-    panes[side].directory = ''
+    if (!pane.directory && !pane.link) throw failure
+    pane.directory = ''
+    pane.link = null
+    pane.page = 1
     await load(side)
+  }
+  if (saved && pane.space?.id === space.id) {
+    pane.selected = pane.entries.find((item) => item.id === saved.selection) ?? null
+    pane.marked = saved.marked.filter((id) => pane.entries.some((item) => item.id === id))
+    pane.query = saved.query
   }
 }
 
 async function openPane(side: Side, id: string, directory?: string) {
   const space = await operate<Space>('workspace.openPane', { workspaceId: id, side })
   await mountPane(side, space, directory)
-  try {
-    localStorage.setItem('tagfile-workspace-' + side, id)
-  } catch {
-    /* Session preference. */
+}
+
+async function removeTab(side: Side, id: string, forgotten = false) {
+  const index = tabIds[side].indexOf(id)
+  if (index < 0) return
+  const activeTab = paneSpaceId(side) === id
+  let replacement: Space | null = null
+  if (activeTab) {
+    const remaining = tabSpaces(side).filter((space) => space.id !== id)
+    const next = remaining[index] ?? remaining.at(-1)
+    if (next) replacement = await operate<Space>('workspace.openPane', { workspaceId: next.id, side })
+    else if (!forgotten) await operate('workspace.closePane', { workspaceId: id, side })
   }
+  tabIds[side].splice(index, 1)
+  locations[side].delete(id)
+  if (activeTab) await mountPane(side, replacement)
+  else saveTabs(side)
 }
 
 async function initializePanes() {
   const result = await getSpaces()
-  for (const side of ['left', 'right'] as const) {
-    let preferred = result.panes?.[side]
-    try {
-      preferred ??= localStorage.getItem('tagfile-workspace-' + side) ?? undefined
-    } catch {
-      /* Session preference. */
-    }
-    const space =
-      spaces.value.find((item) => item.id === preferred) ?? spaces.value.find((item) => item.id === result.active)
-    if (space) await openPane(side, space.id, side === 'left' ? undefined : '')
+  for (const side of tabSides) {
+    const preferred = restoreTabs(side, result.panes?.[side] ?? result.active)
+    if (preferred) await openPane(side, preferred, side === 'left' ? undefined : '')
   }
 }
 
@@ -668,22 +747,20 @@ async function chooseFolder() {
       throw error
     })
     if (!space) return
+    const first = !spaces.value.length
     await getSpaces()
-    changeView('files')
+    if (view.value !== 'files') changeView('files')
     await mountPane(side, space)
-    try {
-      localStorage.setItem('tagfile-workspace-' + side, space.id)
-    } catch {
-      /* Session preference. */
-    }
-    if (!panes[otherSide(side)].space) await openPane(otherSide(side), space.id, '')
+    if (first) await openPane(otherSide(side), space.id, '')
   })
 }
 
 async function switchSpace(id: string, side = focused.value) {
+  if (busy.value) return
+  focused.value = side
+  if (detailsOpen.value && view.value === 'files') detailSide.value = side
   if (id === paneSpaceId(side)) return
   await run(async () => {
-    focused.value = side
     await openPane(side, id)
   })
 }
@@ -720,15 +797,7 @@ async function forgetWorkspace(id: string) {
   await run(async () => {
     await operate('workspace.forget', { workspaceId: id })
     await getSpaces()
-    for (const side of ['left', 'right'] as const) {
-      if (paneSpaceId(side) !== id) continue
-      await mountPane(side, null)
-      try {
-        localStorage.removeItem('tagfile-workspace-' + side)
-      } catch {
-        /* Session preference. */
-      }
-    }
+    for (const side of tabSides) await removeTab(side, id, true)
     if (clipboard.value?.workspaceId === id) clipboard.value = null
     notify('success', tr('workspaceRemovedFromThisDevice'))
   })
@@ -1079,7 +1148,13 @@ async function showFileMenu(event: MouseEvent | KeyboardEvent, side: Side, entry
 }
 
 function updateBrowsedDirectory(workspace: string, previous: string, replacement: string, keepSuffix = false) {
-  for (const pane of Object.values(panes)) {
+  for (const side of tabSides) {
+    const saved = locations[side].get(workspace)
+    if (saved && (saved.directory === previous || saved.directory.startsWith(previous + '/'))) {
+      saved.directory = replacement + (keepSuffix ? saved.directory.slice(previous.length) : '')
+      if (!keepSuffix) locations[side].delete(workspace)
+    }
+    const pane = panes[side]
     if (pane.space?.id !== workspace) continue
     if (pane.directory !== previous && !pane.directory.startsWith(previous + '/')) continue
     const directory = replacement + (keepSuffix ? pane.directory.slice(previous.length) : '')
@@ -1667,24 +1742,15 @@ onUnmounted(() => {
                       @pointerdown="focusPane(side)"
                       @focusin="focusPane(side)"
                     >
-                      <div class="pane-workspace">
-                        <HardDrive class="size-4 text-muted-foreground shrink-0" />
-                        <Choice
-                          class="workspace-picker"
-                          menu-class="workspace-options"
-                          :aria-label="
-                            dual ? (side === 'left' ? tr('leftWorkspace') : tr('rightWorkspace')) : tr('workspaces')
-                          "
-                          :placeholder="tr('selectWorkspace')"
-                          :model-value="paneSpaceId(side) || undefined"
-                          :disabled="busy"
-                          @update:model-value="switchSpace(String($event), side)"
-                        >
-                          <SelectItem v-for="space in spaces" :key="space.id" :value="space.id">
-                            {{ space.available ? space.name : space.name + tr('offlineSuffix') }}
-                          </SelectItem>
-                        </Choice>
-                      </div>
+                      <WorkspaceTabs
+                        :spaces="tabSpaces(side)"
+                        :active="paneSpaceId(side)"
+                        :label="dual ? (side === 'left' ? tr('leftWorkspace') : tr('rightWorkspace')) : tr('workspaces')"
+                        :busy="busy"
+                        @select="switchSpace($event, side)"
+                        @close="(id) => run(() => removeTab(side, id))"
+                        @add="openTabDialog(side)"
+                      />
                       <EmptyState
                         v-if="!panes[side].space?.available"
                         class="pane-empty"
@@ -1712,10 +1778,16 @@ onUnmounted(() => {
                             {{ tr('locateFolder') }}
                           </Button>
                         </div>
+                        <Button v-else variant="outline" :disabled="busy" @click="openTabDialog(side)">
+                          <Folder /> {{ tr('newWorkspaceTab') }}
+                        </Button>
                       </EmptyState>
                       <template v-else>
                         <div class="pane-heading">
                           <div class="pane-breadcrumb">
+                            <span v-if="!panes[side].directory && !panes[side].link" class="gap-1.5 text-xs text-muted-foreground whitespace-nowrap">
+                              <Folder class="size-3.5" /> {{ tr('workspaceRoot') }}
+                            </span>
                             <span v-if="panes[side].space && (panes[side].link || panes[side].directory)">
                               <Button
                                 class="px-1.5 h-7"
@@ -2007,12 +2079,57 @@ onUnmounted(() => {
               </Button>
             </div>
             <EmptyState v-if="!detail" :description="tr('selectAFileToViewDetails')" />
-            <div v-else class="overflow-auto entry-panel-scroll">
-              <div class="details">
+            <div v-else class="details" :class="{ 'details-readonly': detail.externalPath !== undefined }">
+              <div class="detail-preview" :key="paneSpaceId(detailSide) + detail.id">
                 <div class="flex items-center flex-wrap gap-2 detail-header">
-                  <span class="glyph large"><component :is="entryIcon(detail)" /></span>
-                  <span class="text-base">{{ detail.name }}</span>
+                  <span class="glyph"><component :is="entryIcon(detail)" /></span>
+                  <span class="min-w-0 flex-1 truncate font-medium" :title="detail.name">{{ detail.name }}</span>
                   <Badge variant="secondary" data-tone="info">{{ entryKind(detail) }}</Badge>
+                  <span v-if="!detail.directory && detail.size != null" class="text-xs text-muted-foreground">
+                    {{ columnText(detail, 'size', entryKind(detail)) }}
+                  </span>
+                </div>
+                <Notice
+                  v-if="detail.contentState === 'notDownloaded'"
+                  :title="tr('onlyMetadataIsAvailableDownloadThe')"
+                  tone="info"
+                />
+                <FilePreview
+                  v-if="
+                    view === 'files' &&
+                    !detail.directory &&
+                    detail.targetKind !== 'directory' &&
+                    detail.contentState !== 'notDownloaded'
+                  "
+                  :key="paneSpaceId(detailSide) + '/' + detail.id + '/' + detail.revision"
+                  :workspace-id="paneSpaceId(detailSide)"
+                  :entry-id="
+                    detail.externalPath === undefined ? detail.id : (panes[detailSide].link?.entry.id ?? detail.id)
+                  "
+                  :external-path="detail.externalPath"
+                  :offline="panes[detailSide].link?.offline"
+                  :name="detail.name"
+                  compact
+                />
+                <dl class="detail-info">
+                  <div class="col-span-full">
+                    <dt>{{ tr('entryPath') }}</dt>
+                    <dd>{{ detail.path }}</dd>
+                  </div>
+                  <div v-if="detail.modifiedAt">
+                    <dt>{{ tr('modified') }}</dt>
+                    <dd>{{ columnText(detail, 'modifiedAt', entryKind(detail)) }}</dd>
+                  </div>
+                  <div v-if="detail.createdAt">
+                    <dt>{{ tr('created') }}</dt>
+                    <dd>{{ columnText(detail, 'createdAt', entryKind(detail)) }}</dd>
+                  </div>
+                  <div v-if="detail.description" class="col-span-full">
+                    <dt>{{ tr('description') }}</dt>
+                    <dd>{{ detail.description }}</dd>
+                  </div>
+                </dl>
+                <div class="flex flex-wrap items-center gap-1">
                   <Button
                     type="button"
                     size="sm"
@@ -2074,149 +2191,127 @@ onUnmounted(() => {
                     </template>
                   </template>
                 </div>
-                <Notice
-                  v-if="detail.contentState === 'notDownloaded'"
-                  :title="tr('onlyMetadataIsAvailableDownloadThe')"
-                  tone="info"
-                />
-                <FilePreview
-                  v-if="
-                    view === 'files' &&
-                    !detail.directory &&
-                    detail.targetKind !== 'directory' &&
-                    detail.contentState !== 'notDownloaded'
-                  "
-                  :key="paneSpaceId(detailSide) + '/' + detail.id + '/' + detail.revision"
-                  :workspace-id="paneSpaceId(detailSide)"
-                  :entry-id="
-                    detail.externalPath === undefined ? detail.id : (panes[detailSide].link?.entry.id ?? detail.id)
-                  "
-                  :external-path="detail.externalPath"
-                  :offline="panes[detailSide].link?.offline"
-                  :name="detail.name"
-                  compact
-                />
-                <template v-if="detail.externalPath === undefined">
-                  <SectionPanel :heading="tr('tags')">
-                    <div v-if="detail.tags.length" class="flex items-center flex-wrap gap-2 detail-tags">
-                      <Badge
-                        variant="secondary"
-                        v-for="value in detail.tags"
-                        :key="value"
-                        draggable="true"
-                        @dragstart="$event.dataTransfer?.setData(tagMime, value)"
+              </div>
+              <div v-if="detail.externalPath === undefined" class="detail-metadata" :key="detailSide + detail.id">
+                <SectionPanel :heading="tr('tags')">
+                  <div v-if="detail.tags.length" class="flex items-center flex-wrap gap-2 detail-tags">
+                    <Badge
+                      variant="secondary"
+                      v-for="value in detail.tags"
+                      :key="value"
+                      draggable="true"
+                      @dragstart="$event.dataTransfer?.setData(tagMime, value)"
+                    >
+                      {{ value }}
+                      <button
+                        :aria-label="tr('removeTag') + ' ' + value"
+                        @click="bulk({ tag: value, remove: true })"
                       >
-                        {{ value }}
-                        <button
-                          :aria-label="tr('removeTag') + ' ' + value"
-                          @click="bulk({ tag: value, remove: true })"
-                        >
-                          <Close class="size-3" />
-                        </button>
-                      </Badge>
+                        <Close class="size-3" />
+                      </button>
+                    </Badge>
+                  </div>
+                  <form class="detail-tag-form" @submit.prevent="addTag">
+                    <Input
+                      v-model="tag"
+                      :aria-label="tr('newTags')"
+                      :placeholder="tr('enterTagsSeparatedByCommas')"
+                    />
+                    <Button type="submit" size="sm" variant="outline" :disabled="busy || !tag.trim()">
+                      {{ tr('add') }}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      v-if="detail.tags.length"
+                      :disabled="busy"
+                      @click="bulk({ clear: true })"
+                    >
+                      {{ tr('clear') }}
+                    </Button>
+                  </form>
+                </SectionPanel>
+                <SectionPanel :heading="tr('customFields')">
+                  <dl class="facts" v-if="Object.keys(detail.fields).length">
+                    <div v-for="(value, name) in detail.fields" :key="name">
+                      <dt>{{ String(name) }}</dt>
+                      <dd>{{ value }}</dd>
                     </div>
-                    <form class="detail-tag-form" @submit.prevent="addTag">
-                      <Input
-                        v-model="tag"
-                        :aria-label="tr('newTags')"
-                        :placeholder="tr('enterTagsSeparatedByCommas')"
-                      />
-                      <Button type="submit" size="sm" variant="outline" :disabled="busy || !tag.trim()">
-                        {{ tr('add') }}
+                  </dl>
+                  <form class="entry-field-form" @submit.prevent="saveField">
+                    <div class="entry-field-inputs">
+                      <div class="field">
+                        <span class="field-label">{{ tr('fieldName') }}</span>
+                        <div class="field-control">
+                          <Input
+                            v-model="fieldName"
+                            list="defined-fields"
+                            :aria-label="tr('fieldName')"
+                            :placeholder="tr('selectOrEnter')"
+                          />
+                          <datalist id="defined-fields">
+                            <option
+                              v-for="field in fields.filter((item) => !item.archived)"
+                              :key="field.id"
+                              :value="field.name"
+                            />
+                          </datalist>
+                        </div>
+                      </div>
+                      <div class="field">
+                        <span class="field-label">{{ tr('fieldValue') }}</span>
+                        <div class="field-control">
+                          <Input
+                            v-model="fieldValue"
+                            :aria-label="tr('fieldValue')"
+                            :placeholder="tr('enterAValue')"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                    <div class="flex items-center flex-wrap gap-2 field-buttons">
+                      <Button type="submit" size="sm" variant="outline" :disabled="busy || !fieldName">
+                        {{ tr('saveField') }}
+                      </Button>
+                      <Button
+                        class="text-primary"
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        :disabled="busy"
+                        @click="bulk({ field: '状态', value: '完成' })"
+                      >
+                        {{ tr('markComplete') }}
                       </Button>
                       <Button
                         type="button"
                         size="sm"
                         variant="ghost"
-                        v-if="detail.tags.length"
+                        v-if="lastEdit?.entryId === detail.id"
                         :disabled="busy"
-                        @click="bulk({ clear: true })"
+                        @click="
+                          bulk({ undo: lastEdit?.operationId }, detail);
+                          lastEdit = null
+                        "
                       >
-                        {{ tr('clear') }}
+                        {{ tr('undoLastChange') }}
                       </Button>
-                    </form>
-                  </SectionPanel>
-                  <SectionPanel :heading="tr('customFields')">
-                    <dl class="facts" v-if="Object.keys(detail.fields).length">
-                      <div v-for="(value, name) in detail.fields" :key="name">
-                        <dt>{{ String(name) }}</dt>
-                        <dd>{{ value }}</dd>
-                      </div>
-                    </dl>
-                    <form class="entry-field-form" @submit.prevent="saveField">
-                      <div class="entry-field-inputs">
-                        <div class="field">
-                          <span class="field-label">{{ tr('fieldName') }}</span>
-                          <div class="field-control">
-                            <Input
-                              v-model="fieldName"
-                              list="defined-fields"
-                              :aria-label="tr('fieldName')"
-                              :placeholder="tr('selectOrEnter')"
-                            />
-                            <datalist id="defined-fields">
-                              <option
-                                v-for="field in fields.filter((item) => !item.archived)"
-                                :key="field.id"
-                                :value="field.name"
-                              />
-                            </datalist>
-                          </div>
-                        </div>
-                        <div class="field">
-                          <span class="field-label">{{ tr('fieldValue') }}</span>
-                          <div class="field-control">
-                            <Input
-                              v-model="fieldValue"
-                              :aria-label="tr('fieldValue')"
-                              :placeholder="tr('enterAValue')"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                      <div class="flex items-center flex-wrap gap-2 field-buttons">
-                        <Button type="submit" size="sm" variant="outline" :disabled="busy || !fieldName">
-                          {{ tr('saveField') }}
-                        </Button>
-                        <Button
-                          class="text-primary"
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          :disabled="busy"
-                          @click="bulk({ field: '状态', value: '完成' })"
-                        >
-                          {{ tr('markComplete') }}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          v-if="lastEdit?.entryId === detail.id"
-                          :disabled="busy"
-                          @click="
-                            bulk({ undo: lastEdit?.operationId }, detail);
-                            lastEdit = null
-                          "
-                        >
-                          {{ tr('undoLastChange') }}
-                        </Button>
-                      </div>
-                    </form>
-                  </SectionPanel>
-                  <ExternalLinkPanel
-                    v-if="paneSpaceId(detailSide) && detail.contentState !== 'notDownloaded'"
-                    :key="paneSpaceId(detailSide) + detail.id + detail.kind + detail.revision"
-                    :workspace-id="paneSpaceId(detailSide)"
-                    :entry-id="detail.id"
-                    :entry-path="detail.path"
-                    :kind="detail.kind"
-                    :target-kind="detail.targetKind"
-                    :directory="panes[detailSide].directory"
-                    :open-request="0"
-                    @changed="run(reloadAll)"
-                  />
-                </template>
+                    </div>
+                  </form>
+                </SectionPanel>
+                <ExternalLinkPanel
+                  v-if="paneSpaceId(detailSide) && detail.contentState !== 'notDownloaded'"
+                  :key="paneSpaceId(detailSide) + detail.id + detail.kind + detail.revision"
+                  :workspace-id="paneSpaceId(detailSide)"
+                  :entry-id="detail.id"
+                  :entry-path="detail.path"
+                  :kind="detail.kind"
+                  :target-kind="detail.targetKind"
+                  :directory="panes[detailSide].directory"
+                  :open-request="0"
+                  @changed="run(reloadAll)"
+                />
               </div>
             </div>
           </section>
@@ -2395,6 +2490,39 @@ onUnmounted(() => {
       />
     </aside>
     <Toaster position="bottom-right" :theme="dark ? 'dark' : 'light'" close-button />
+    <Modal v-model="tabDialog" :title="tr('newWorkspaceTab')" width="min(92vw, 460px)">
+      <div class="grid max-h-[48vh] gap-1 overflow-y-auto">
+        <Button
+          v-for="space in spaces"
+          :key="space.id"
+          :data-open-workspace="space.id"
+          variant="ghost"
+          class="h-auto min-w-0 justify-start gap-3 py-2 text-left"
+          :title="space.path"
+          @click="
+            tabDialog = false;
+            switchSpace(space.id, tabSide)
+          "
+        >
+          <HardDrive />
+          <span class="grid min-w-0 gap-0.5">
+            <span class="truncate">{{ space.name }}{{ space.available ? '' : tr('offlineSuffix') }}</span>
+            <span class="truncate text-xs font-normal text-muted-foreground">{{ space.path }}</span>
+          </span>
+          <Badge v-if="tabIds[tabSide].includes(space.id)" variant="secondary" class="ml-auto">{{ tr('tabOpen') }}</Badge>
+        </Button>
+      </div>
+      <Button
+        variant="outline"
+        @click="
+          tabDialog = false;
+          focused = tabSide;
+          chooseFolder()
+        "
+      >
+        <Folder /> {{ tr('openLocalFolder') }}
+      </Button>
+    </Modal>
     <ConfirmDialog />
     <Modal v-model="analysisOpen" :title="tr('aiAnalysis')" width="min(92vw, 760px)">
       <div class="overflow-auto" v-if="analysisOpen && analysisTarget" style="max-height: 65vh">

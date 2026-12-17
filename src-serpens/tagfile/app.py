@@ -201,6 +201,20 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
             assign_pane(context, side, workspace.id)
             return workspace.view()
 
+    @command("workspace.closePane", "workspace:read", workspaceId=str, side=str)
+    def close_pane(*, scope, workspaceId, side, context):
+        validate_side(side)
+        with view_lock:
+            context.check_cancelled()
+            slots = dict(panes(context) or {})
+            if slots.get(side) != workspaceId:
+                raise PermissionError("此窗口的工作空间已经切换。")
+            del slots[side]
+            set_panes(context, slots)
+            if current(context) == workspaceId:
+                set_current(context, next(iter(slots.values()), None))
+            return {"closed": workspaceId}
+
     @command("workspace.activate", "workspace:read", workspaceId=str)
     def activate(*, scope, workspaceId, context):
         with view_lock:

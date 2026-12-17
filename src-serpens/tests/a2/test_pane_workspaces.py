@@ -55,6 +55,22 @@ def test_pane_selection_retires_only_the_previous_slot(panes):
     assert entries(invoke, left) == entries(invoke, right) == []
 
 
+def test_close_last_tab_only_releases_its_pane(panes):
+    _, invoke = panes
+    identity = invoke("workspace.choosePane", action="open", side="left")["id"]
+    invoke("workspace.openPane", scope="active", workspaceId=identity, side="right")
+    invoke("workspace.closePane", scope="active", workspaceId=identity, side="left")
+    assert entries(invoke, identity) == []
+    with pytest.raises(PermissionError):
+        invoke("workspace.closePane", scope="active", workspaceId=identity, side="left")
+    invoke("workspace.closePane", scope="active", workspaceId=identity, side="right")
+    with pytest.raises(PermissionError):
+        entries(invoke, identity)
+    state = invoke("workspace.list", scope="active")
+    assert not state["panes"]
+    assert [item["id"] for item in state["workspaces"]] == [identity]
+
+
 def test_transfer_move_preserves_child_metadata_and_is_retryable(panes):
     roots, invoke = panes
     left, right = (invoke("workspace.choosePane", action="open", side=side)["id"] for side in ("left", "right"))

@@ -99,6 +99,18 @@ def test_dual_pane_copies_in_both_directions_and_opens_a_bottom_panel(mode, tmp_
         assert window.evaluate(
             'document.querySelector(\'[data-pane="right"]\').getBoundingClientRect().left - document.querySelector(\'[data-pane="left"]\').getBoundingClientRect().right >= 8'
         )
+        assert window.evaluate("""(() => {
+            const preview = document.querySelector('.detail-preview');
+            const metadata = document.querySelector('.detail-metadata');
+            const tags = metadata.querySelector('.detail-tag-form');
+            const fields = metadata.querySelector('.entry-field-form');
+            return preview.querySelector('.file-preview') && preview.textContent.includes('归档/计划.txt')
+                && preview.textContent.includes('修改日期')
+                && preview.getBoundingClientRect().right <= metadata.getBoundingClientRect().left
+                && tags.getBoundingClientRect().bottom <= fields.getBoundingClientRect().top
+                && [preview, metadata].every(el => getComputedStyle(el).overflowY === 'auto'
+                    && el.scrollWidth <= el.clientWidth + 1);
+        })()""")
         interact('.entry-panel [aria-label="关闭底部面板"]')
         host.wait(lambda: not has(".entry-panel"), "dismiss the bottom panel")
         interact('.dual-toggle')
@@ -230,8 +242,10 @@ def test_panes_open_different_workspaces_and_transfer_entries(mode, tmp_path, wi
     (right / "回执.txt").write_text("右栏", encoding="utf-8")
     device = tmp_path / "device"
     registry = WorkspaceRegistry(device)
-    right_store = registry.store(registry.open(right).id)
-    left_store = registry.store(registry.open(left).id)
+    right_id = registry.open(right).id
+    left_id = registry.open(left).id
+    right_store = registry.store(right_id)
+    left_store = registry.store(left_id)
     [entry] = left_store.list_entries("", 0, 10)["entries"]
     left_store.tag(entry["id"], "保留标签", str(uuid4()), entry["revision"])
     app = create_app(device_dir=device)
@@ -245,26 +259,28 @@ def test_panes_open_different_workspaces_and_transfer_entries(mode, tmp_path, wi
         def click(selector):
             window.evaluate(f"document.querySelector({json.dumps(selector)}).click(); null")
 
-        def choose_right():
-            return window.evaluate('''(() => {
-              const option = [...document.querySelectorAll("[role=option]")]
-                .find(node => node.textContent.trim() === "项目乙" && node.getClientRects().length);
-              if (!option) return false;
-              option.click();
-              return true;
-            })()''')
+        def ready():
+            return window.evaluate('document.querySelector(".file-view").getAttribute("aria-busy") === "false"')
+
+        def tab(identity):
+            return f'[data-pane="right"] [data-workspace-tab="{identity}"]'
 
         left_item = '[data-pane="left"] [data-entry-path="资料.txt"]'
         right_item = '[data-pane="right"] [data-entry-path="回执.txt"]'
         host.wait(lambda: visible(left_item) and visible('[aria-label="右栏工作空间"]'), "both workspace selectors")
         host.wait(lambda: window.evaluate('document.querySelector(".file-view").getAttribute("aria-busy") === "false"'),
                   "workspace initialization complete")
-        window.evaluate("""document.querySelector('[data-pane="right"] .pane-workspace [role=combobox]')
-                      .dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true})); null""")
-        host.wait(choose_right, "select a different workspace in the right pane")
-        host.wait(lambda: visible(right_item), "right pane displays project B")
-        host.wait(lambda: window.evaluate('document.querySelector(".file-view").getAttribute("aria-busy") === "false"'),
-                  "right workspace finished loading")
+        assert not visible('[data-pane="right"] [role=combobox]')
+        click('[data-pane="right"] [data-new-tab]')
+        option = f'[data-open-workspace="{right_id}"]'
+        host.wait(lambda: visible(option), "new workspace tab chooser")
+        click(option)
+        host.wait(lambda: ready() and visible(right_item), "right pane displays project B")
+        assert visible(tab(left_id)) and visible(tab(right_id) + '[aria-selected=true]')
+        click(tab(left_id))
+        host.wait(lambda: ready() and visible(tab(left_id) + '[aria-selected=true]'), "switch back by tab")
+        click(tab(right_id))
+        host.wait(lambda: ready() and visible(right_item), "return to project B")
         assert visible(left_item)
         click(left_item)
         click('[data-pane="left"] [aria-label="复制到另一栏"]')
@@ -285,3 +301,73 @@ def test_panes_open_different_workspaces_and_transfer_entries(mode, tmp_path, wi
         host.wait(lambda: visible('[data-pane="left"] [data-entry-path="回执.txt"]') and not (right / "回执.txt").exists(),
                   "cut and paste moves the file into project A")
         assert (left / "回执.txt").read_text(encoding="utf-8") == "右栏"
+
+
+@pytest.mark.parametrize("mode", ["brownfield", "isolation"])
+@pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
+def test_workspace_tabs_restore_navigation_and_close_independently(mode, tmp_path, windows_host):
+    first, second = tmp_path / "甲", tmp_path / "乙"
+    (first / "子目录").mkdir(parents=True)
+    (first / "子目录" / "笔记.txt").write_text("# 保留选择", encoding="utf-8")
+    second.mkdir()
+    device = tmp_path / "device"
+    registry = WorkspaceRegistry(device)
+    b = registry.open(second).id
+    a = registry.open(first).id
+    with windows_host(create_app(device_dir=device), visible=True) as host:
+        window = host.windows["main"]
+        left = '[data-pane="left"] '
+        right = '[data-pane="right"] '
+        tab_a = f'[data-workspace-tab="{a}"]'
+        tab_b = f'[data-workspace-tab="{b}"]'
+        folder = '[data-entry-path="子目录"]'
+        file = '[data-entry-path="子目录/笔记.txt"]'
+
+        def wait(selector):
+            host.wait(lambda: window.evaluate(f"""document.querySelector('.file-view')?.getAttribute('aria-busy')
+                === 'false' && !!document.querySelector({json.dumps(selector)})?.getClientRects().length"""), selector)
+
+        def click(selector):
+            wait(selector)
+            window.evaluate(f"document.querySelector({json.dumps(selector)}).click(); null")
+
+        def add(identity):
+            click(left + '[data-new-tab]')
+            click(f'[data-open-workspace="{identity}"]')
+            wait(left + f'[data-workspace-tab="{identity}"][aria-selected=true]')
+
+        wait(left + folder)
+        window.evaluate(f"""document.querySelector({json.dumps(left + folder)})
+            .dispatchEvent(new MouseEvent('dblclick', {{bubbles: true}})); null""")
+        click(left + file)
+        click(left + '[aria-label="条目详情"]')
+        wait('.detail-preview .markdown-preview h1')
+        add(b)
+        wait(right + folder)
+        click(left + tab_a)
+        wait(left + file)
+        wait('.detail-preview .markdown-preview h1')
+        add(a)
+        assert window.evaluate("document.querySelectorAll('[data-pane=left] [role=tab]').length") == 2
+        assert json.loads(window.evaluate("localStorage.getItem('tagfile.tabs.v1.left')")) == {
+            "ids": [a, b], "active": a,
+        }
+        click(left + tab_b + ' + button')
+        wait(left + file)
+        add(b)
+        click(left + tab_b + ' + button')
+        wait(left + file)
+        click(left + tab_a + ' + button')
+        wait(left + '.pane-empty')
+        wait(right + tab_a + '[aria-selected=true]')
+        assert json.loads(window.evaluate("localStorage.getItem('tagfile.tabs.v1.left')"))["ids"] == []
+        window.reload()
+        wait(left + '.pane-empty')
+        wait(right + tab_a + '[aria-selected=true]')
+        add(a)
+        add(b)
+        window.reload()
+        wait(left + tab_b + '[aria-selected=true]')
+        wait(left + tab_a + '[aria-selected=false]')
+        wait(right + tab_a + '[aria-selected=true]')
+        assert (first / "子目录" / "笔记.txt").is_file()
