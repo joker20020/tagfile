@@ -47,9 +47,9 @@ Ubuntu 请先安装 `python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0`，运行 `uv v
 
 可用 `npm run serpens -- dev --hmr` 启动 Vite 热更新。修改 Python 或桌面配置后需要重启。
 
-uv 按 [uv.lock](src-serpens/uv.lock) 从 PyPI 安装 `serpens-desktop==0.5.0` 和 `serpens-updater==0.1.2` 的预构建 wheel。npm 安装同版本的 Serpens CLI、前端 API 和更新插件。无需克隆框架仓库或准备本地插件文件。
+uv 按 [uv.lock](src-serpens/uv.lock) 从 PyPI 安装 `serpens-desktop==0.5.1` 和 `serpens-updater==0.1.2` 的预构建 wheel。npm 安装同版本的 Serpens CLI、前端 API 和更新插件。无需克隆框架仓库或准备本地插件文件。
 
-`npm ci` 自动应用[媒体策略补丁](patches/@serpens-app+cli+0.5.0.patch)。它只允许播放由本地文件创建的 `blob:` 音视频。禁用安装脚本会导致音视频预览不可用。
+`npm ci` 自动应用[媒体策略补丁](patches/@serpens-app+cli+0.5.1.patch)。它只允许播放由本地文件创建的 `blob:` 音视频。禁用安装脚本会导致音视频预览不可用。
 
 从旧版源码目录升级时，旧脚本生成的 `src-serpens/brownfield/` 和 `src-serpens/isolation/` 可能没有 `.serpens-generated` 标记。首次使用新 CLI 前，将这两个旧输出目录移到项目外保留备份；CLI 将在下一次启动时重新生成所选模式的桌面资源。
 

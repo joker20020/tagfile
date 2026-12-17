@@ -3,7 +3,7 @@ name = "tagfile"
 version = "0.3.7"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "serpens-desktop==0.5.0",
+    "serpens-desktop==0.5.1",
     "serpens-updater==0.1.2",
     "agentscope[model-gemini]>=2.0.13,<2.1",
     "av>=19,<20",

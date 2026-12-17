@@ -80,6 +80,8 @@ def test_title_bar_and_custom_tray(tmp_path, monkeypatch, mode, enabled, tray_av
             def check_title_bar():
                 # A native resize frame must not leave a strip above the WebView.
                 host.wait(lambda: main.desktop.control("is-resizable", None), "resizable window")
+                host.wait(lambda: main.desktop.frame_extended, "DWM frame on the restored main window")
+                assert not tray.desktop.frame_extended
                 assert main.desktop.bounds(True).top == main.desktop.bounds().top
                 assert main.evaluate("document.querySelector('.title-bar').getBoundingClientRect().top === 0")
 
@@ -109,6 +111,7 @@ def test_title_bar_and_custom_tray(tmp_path, monkeypatch, mode, enabled, tray_av
             host.wait(lambda: setting(enabled), "change takes effect without restart")
             click(main, '.title-bar [aria-label="最大化"]')
             host.wait(lambda: win32.is_maximized(main.hwnd), "maximize")
+            assert not main.desktop.frame_extended
             # A correctly sized WebView can still sit in an HWND that covers the taskbar.
             work = main.desktop.control("current-monitor", None)["workArea"]
             for area in ("outer", "inner"):
@@ -119,6 +122,7 @@ def test_title_bar_and_custom_tray(tmp_path, monkeypatch, mode, enabled, tray_av
             check_title_bar()
             click(main, '.title-bar [aria-label="最小化"]')
             host.wait(lambda: win32.is_minimized(main.hwnd), "taskbar minimize")
+            assert not main.desktop.frame_extended
             assert not main.tray.hidden and win32.is_visible(main.hwnd)
             assert main.tray.registered == tray_available
             main.control("unminimize", None)

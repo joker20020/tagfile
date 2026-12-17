@@ -1593,7 +1593,7 @@ wheels = [
 
 [[package]]
 name = "serpens-desktop"
-version = "0.5.0"
+version = "0.5.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
@@ -1602,7 +1602,7 @@ dependencies = [
     { name = "tomlkit" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bb/2b/2a885db46e6918c8687e69b6f6e1274d58ca79356042076d7c6856cf1b83/serpens_desktop-0.5.0-py3-none-any.whl", hash = "sha256:99bfbd6426963aaa102e2253b246e4f5f1e226965fbc07ab33f45017238bafa8", size = 472405, upload-time = "2026-12-16T18:56:36.274Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/67/4dc5a70c38b62325916a34e8bb23b27c1dfd415b68045887d22a1d42bb35/serpens_desktop-0.5.1-py3-none-any.whl", hash = "sha256:83921b2572b2b57152fa4ddf3016fe65ef05bd166145b199e428c4d4d831adbd", size = 473031, upload-time = "2026-12-17T12:55:08.296Z" },
 ]
 
 [[package]]
@@ -1728,7 +1728,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=11" },
     { name = "pydantic", specifier = ">=2" },
     { name = "pypdfium2", specifier = ">=4" },
-    { name = "serpens-desktop", specifier = "==0.5.0" },
+    { name = "serpens-desktop", specifier = "==0.5.1" },
     { name = "serpens-updater", specifier = "==0.1.2" },
     { name = "watchdog", specifier = ">=6" },
 ]

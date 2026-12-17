@@ -1,6 +1,6 @@
 # Tagfile 稳定版发行
 
-桌面运行时和更新插件由 uv 从 PyPI 安装，分别锁定为 `serpens-desktop==0.5.0` 和 `serpens-updater==0.1.2`。两者仅使用已发布的 wheel，Windows x64 WebView2 Loader 随框架 wheel 提供。前端使用 npm 的 `@serpens-app/cli@0.5.0`、`@serpens-app/api@0.5.0` 和 `@serpens-app/plugin-updater@0.1.2`。
+桌面运行时和更新插件由 uv 从 PyPI 安装，分别锁定为 `serpens-desktop==0.5.1` 和 `serpens-updater==0.1.2`。两者仅使用已发布的 wheel，Windows x64 WebView2 Loader 随框架 wheel 提供。前端使用 npm 的 `@serpens-app/cli@0.5.1`、`@serpens-app/api@0.5.1` 和 `@serpens-app/plugin-updater@0.1.2`。
 
 ## 原生构建和安装包验收
 
