@@ -344,6 +344,28 @@ def test_workspace_tabs_restore_navigation_and_close_independently(mode, tmp_pat
         wait('.detail-preview .markdown-preview h1')
         add(b)
         wait(right + folder)
+        assert window.evaluate("""(() => {
+            const root = document.documentElement;
+            const wasDark = root.classList.contains('dark');
+            const tabs = [...document.querySelectorAll('[data-pane=left] [data-workspace-tab]')];
+            try {
+                return [false, true].every(dark => {
+                    root.classList.toggle('dark', dark);
+                    return tabs.length === 2 && tabs.every(tab => {
+                        const group = tab.parentElement;
+                        const label = getComputedStyle(tab);
+                        const wrapper = getComputedStyle(group);
+                        const line = getComputedStyle(group, '::after');
+                        return label.borderTopWidth === '0px' && label.boxShadow === 'none'
+                            && label.backgroundColor === 'rgba(0, 0, 0, 0)'
+                            && wrapper.boxShadow === 'none' && wrapper.borderTopWidth === '0px'
+                            && (tab.ariaSelected === 'true' ? line.height === '2px' : line.content === 'none');
+                    });
+                });
+            } finally {
+                root.classList.toggle('dark', wasDark);
+            }
+        })()"""), "workspace selection uses one underline without nested frames in either theme"
         click(left + tab_a)
         wait(left + file)
         wait('.detail-preview .markdown-preview h1')

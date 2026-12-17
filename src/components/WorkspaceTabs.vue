@@ -39,8 +39,8 @@ function scrollTabs(event: WheelEvent) {
           <div
             v-for="space in spaces"
             :key="space.id"
-            class="group flex h-8 items-center rounded-md pr-1 hover:bg-accent"
-            :class="{ 'bg-background text-primary shadow-sm ring-1 ring-border': space.id === active }"
+            class="workspace-tab group relative flex h-8 items-center rounded-md pr-1"
+            :class="space.id === active ? 'text-primary' : 'hover:bg-accent'"
             :title="space.path"
             @auxclick.middle.prevent="emit('close', space.id)"
           >
@@ -48,7 +48,7 @@ function scrollTabs(event: WheelEvent) {
               :value="space.id"
               :data-workspace-tab="space.id"
               :disabled="busy"
-              class="min-w-0 px-2 text-xs data-[state=active]:text-primary data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent"
+              class="min-w-0 px-2 text-xs"
               @click="!$event.detail && emit('select', space.id)"
               @keydown.delete.stop.prevent="emit('close', space.id)"
             >
@@ -86,3 +86,28 @@ function scrollTabs(event: WheelEvent) {
     </Button>
   </div>
 </template>
+
+<style scoped>
+/* The label and close button share one selection indicator. */
+.workspace-tab [data-workspace-tab] {
+  height: 100%;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  outline: none;
+}
+.workspace-tab:has([aria-selected='true'])::after {
+  content: '';
+  position: absolute;
+  inset: auto 5px 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--primary);
+  pointer-events: none;
+}
+.workspace-tab:has([data-workspace-tab]:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+</style>
