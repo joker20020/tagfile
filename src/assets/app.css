@@ -329,6 +329,8 @@
   transform: translateX(-50%);
 }
 .global-search input {
+  height: 26px;
+  padding-block: 0;
   background: var(--background);
   border-color: var(--border);
   border-radius: var(--radius);
@@ -336,14 +338,15 @@
 .global-search kbd {
   position: absolute;
   right: 8px;
-  top: 7px;
+  top: 50%;
+  transform: translateY(-50%);
   pointer-events: none;
   color: var(--muted-foreground);
   background: var(--muted);
   padding: 0 5px;
   border-radius: 4px;
-  font-size: 12px;
-  line-height: 19px;
+  font-size: 11px;
+  line-height: 16px;
 }
 .app-shell {
   display: flex;

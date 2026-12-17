@@ -143,9 +143,27 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path, wi
         def visible(selector):
             return main.evaluate(f"Boolean(document.querySelector({json.dumps(selector)})?.getClientRects().length)")
 
+        def check_title_bar():
+            host.wait(lambda: main.evaluate("""(() => {
+                const bar = document.querySelector('.title-bar');
+                const bounds = el => el.getBoundingClientRect();
+                const search = bounds(bar.querySelector('.global-search input'));
+                const toggle = bounds(bar.querySelector('.sidebar-toggle'));
+                const buttons = [...bar.querySelectorAll(':scope > button:not(.sidebar-toggle)')];
+                return bounds(bar).height === 36 && search.top >= 3 && search.bottom <= bounds(bar).bottom - 3
+                    && toggle.right < search.left && search.right < bounds(buttons[0]).left
+                    && buttons.length === 3 && buttons.every(button => {
+                        const rect = bounds(button);
+                        return rect.width >= 44 && rect.height >= 32 &&
+                            document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+                                ?.closest('button') === button;
+                    });
+            })()"""), "title bar fits and all window buttons are clickable after resize")
+
         host.wait(lambda: visible('.entry-button'), "file browser mounted")
         assert resize(main.hwnd, None, 0, 0, round(1260 * scale), round(810 * scale), 0x0006)
         host.wait(lambda: main.evaluate('innerWidth > 1090'), "wide WebView viewport")
+        check_title_bar()
         assert visible('[data-pane="left"]') and visible('[data-pane="right"]')
         for route, panel in (('devices', '.sync-view'), ('ai', '.ai-view'), ('jobs', '.job-panel'),
                              ('workspaces', '[aria-label="工作空间管理"]'), ('settings', '.settings-page')):
@@ -166,6 +184,9 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path, wi
 
         assert resize(main.hwnd, None, 0, 0, round(400 * scale), round(700 * scale), 0x0006)
         host.wait(lambda: main.evaluate('innerWidth < 510'), "narrow WebView viewport")
+        check_title_bar()
+        host.wait(lambda: main.evaluate("document.querySelector('.global-search input').placeholder === '搜索文件'"),
+                  "short search hint in narrow windows")
         click('[aria-label="切换为深色外观"]')
         host.wait(lambda: main.evaluate('document.documentElement.classList.contains("dark")'), "dark appearance")
         click('.dual-toggle')

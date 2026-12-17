@@ -153,7 +153,7 @@ onUnmounted(() => {
 }
 .title-bar {
   flex: none;
-  height: 52px;
+  height: 36px;
   position: relative;
   background: var(--sidebar);
   border-bottom: 1px solid var(--border);
@@ -163,20 +163,22 @@ onUnmounted(() => {
   flex: 1;
   min-width: 0;
   height: 100%;
-  gap: 8px;
-  padding-inline: 14px;
+  gap: 7px;
+  padding-inline: 12px;
 }
 .drag-area img {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
 }
 .sidebar-toggle {
   position: absolute;
   left: 150px;
+  width: 28px;
+  height: 28px;
 }
 .drag-area strong {
-  font-size: 17px;
-  font-weight: 680;
+  font-size: 14px;
+  font-weight: 600;
 }
 @media (max-width: 780px) {
   .sidebar-toggle {
@@ -186,12 +188,15 @@ onUnmounted(() => {
     display: none;
   }
 }
-.title-bar button:not(.sidebar-toggle) {
+.title-bar > button:not(.sidebar-toggle) {
   margin: 0;
   width: 46px;
   height: 100%;
   border-radius: 0;
-  font-size: 15px;
+}
+.title-bar > button:not(.sidebar-toggle) svg {
+  width: 14px;
+  height: 14px;
 }
 .title-bar .close:hover {
   background: var(--destructive);
