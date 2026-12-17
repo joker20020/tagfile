@@ -362,6 +362,13 @@ function onShortcut(event: KeyboardEvent) {
   if (event.key === 'Delete' && event.target instanceof Element && event.target.closest('.pane-workspace')) return
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
   const target = event.target
+  const value = combination(event)
+  if (target instanceof HTMLInputElement && target.closest('.search-field') &&
+      (value === 'Ctrl+F' || (value && value === shortcuts.value.search))) {
+    event.preventDefault()
+    if (!event.repeat) target.select()
+    return
+  }
   if (
     event.key === 'Escape' &&
     catalogOpen.value &&
@@ -378,7 +385,6 @@ function onShortcut(event: KeyboardEvent) {
       ))
   )
     return
-  const value = combination(event)
   const command = value && commands.find((id) => shortcuts.value[id] === value)
   if (!command) return
   // Closed overlays can remain mounted during their leave animations.
