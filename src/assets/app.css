@@ -43,6 +43,8 @@
   --row-height: 40px;
   --section-padding: 18px;
   --nav-height: 38px;
+  --sidebar-width: 194px;
+  --sidebar-rail-width: 54px;
   --toolbar-height: 52px;
 }
 .dark {
@@ -360,7 +362,7 @@
   gap: 12px;
   padding: 14px 11px 10px;
   background: var(--sidebar);
-  width: 194px;
+  width: var(--sidebar-width);
   flex: none;
   border-right: 1px solid var(--border);
   overflow: hidden;
@@ -420,7 +422,7 @@
   flex: none;
 }
 .collapsed .app-sidebar {
-  width: 54px;
+  width: var(--sidebar-rail-width);
   padding-inline: 6px;
 }
 .collapsed .app-sidebar button {
