@@ -1,5 +1,11 @@
 <h1 align="center"><img src="src-serpens/icons/tagfile.png" width="40" alt=""> Tagfile</h1>
 
+<p align="center">
+  <a href="https://github.com/joker20020/tagfile/stargazers"><img src="https://img.shields.io/github/stars/joker20020/tagfile?style=flat&amp;logo=github&amp;label=Stars&amp;color=e3a008" alt="GitHub 星标数"></a>
+  <a href="https://github.com/joker20020/tagfile/releases/latest"><img src="https://img.shields.io/github/v/release/joker20020/tagfile?style=flat&amp;label=Release&amp;color=087d6b" alt="最新发行版本"></a>
+  <a href="https://github.com/joker20020/tagfile/releases"><img src="https://img.shields.io/github/downloads/joker20020/tagfile/total?style=flat&amp;label=Downloads&amp;color=2563eb" alt="发行资源累计下载量"></a>
+</p>
+
 <p align="center"><strong>忘了文件名，还记得是张海边的封面图？用标签搜 <code>+海岸 +封面</code>。</strong></p>
 
 <p align="center">
@@ -13,7 +19,7 @@ Tagfile 是一款本地文件管理器。打开已有文件夹，给图片、笔
 
 ![Tagfile 浅色界面。搜索 +海岸 找到灯塔图和旅行笔记，下方同时显示图片预览、标签和发布状态](docs/images/preview-zh.png)
 
-*截图来自 Windows 源码构建。[v0.3.7](docs/releases/v0.3.7.md) 通过下拉菜单切换工作空间，图中的标签页和新版详情布局尚未发布。*
+*截图来自 Windows 开发版。[v0.3.7](docs/releases/v0.3.7.md) 通过下拉菜单切换工作空间，图中的标签页和新版详情布局尚未发布。*
 
 ## 亲手找回这张图
 

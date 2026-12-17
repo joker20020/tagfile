@@ -1,5 +1,11 @@
 <h1 align="center"><img src="src-serpens/icons/tagfile.png" width="40" alt=""> Tagfile</h1>
 
+<p align="center">
+  <a href="https://github.com/joker20020/tagfile/stargazers"><img src="https://img.shields.io/github/stars/joker20020/tagfile?style=flat&amp;logo=github&amp;label=Stars&amp;color=e3a008" alt="GitHub stars"></a>
+  <a href="https://github.com/joker20020/tagfile/releases/latest"><img src="https://img.shields.io/github/v/release/joker20020/tagfile?style=flat&amp;label=Release&amp;color=087d6b" alt="Latest release"></a>
+  <a href="https://github.com/joker20020/tagfile/releases"><img src="https://img.shields.io/github/downloads/joker20020/tagfile/total?style=flat&amp;label=Downloads&amp;color=2563eb" alt="Total release asset downloads"></a>
+</p>
+
 <p align="center"><strong>Find files by what you remember. Try <code>+coast +cover</code> for that seaside cover photo.</strong></p>
 
 <p align="center">
@@ -13,7 +19,7 @@ Tagfile is a local file manager for the folders you already use. Tag photos, not
 
 ![A search for +coast in Tagfile finds a lighthouse image and the trip notes. The preview shows the image alongside its tags and publishing status.](docs/images/preview-en.png)
 
-*Screenshots show the current source build on Windows. [v0.3.7](https://github.com/joker20020/tagfile/releases/tag/v0.3.7) uses a workspace dropdown. Tabs and the new details layout are only in the source build.*
+*Windows development preview. [v0.3.7](https://github.com/joker20020/tagfile/releases/tag/v0.3.7) uses a workspace dropdown. Workspace tabs and the new details layout shown here are still in development.*
 
 ## Find the lighthouse
 
