@@ -9,8 +9,8 @@
 <p align="center"><strong>忘了文件名，还记得是张海边的封面图？用标签搜 <code>+海岸 +封面</code>。</strong></p>
 
 <p align="center">
-  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.7/tagfile-0.3.7-brownfield-setup.exe"><strong>下载 Windows 11 x64 版</strong></a> ·
-  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.7/tagfile-0.3.7-brownfield-amd64.deb">Ubuntu 24.04 x64</a> ·
+  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.8/tagfile-0.3.8-brownfield-setup.exe"><strong>下载 Windows 11 x64 版</strong></a> ·
+  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.8/tagfile-0.3.8-brownfield-amd64.deb">Ubuntu 24.04 x64</a> ·
   <a href="docs/examples/Coast.zip?raw=true">下载示例</a> ·
   <a href="README.en.md">English</a>
 </p>
@@ -19,7 +19,7 @@ Tagfile 是一款本地文件管理器。打开已有文件夹，给图片、笔
 
 ![Tagfile 浅色界面。搜索 +海岸 找到灯塔图和旅行笔记，下方同时显示图片预览、标签和发布状态](docs/images/preview-zh.png)
 
-*截图来自 Windows 开发版。[v0.3.7](docs/releases/v0.3.7.md) 通过下拉菜单切换工作空间，图中的标签页和新版详情布局尚未发布。*
+**[v0.3.8 更新说明](docs/releases/v0.3.8.md)** · 双栏工作空间标签页、双列详情和 AI 模型连接测试。
 
 ## 亲手找回这张图
 

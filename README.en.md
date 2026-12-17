@@ -9,8 +9,8 @@
 <p align="center"><strong>Find files by what you remember. Try <code>+coast +cover</code> for that seaside cover photo.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.7/tagfile-0.3.7-brownfield-setup.exe"><strong>Download for Windows 11 x64</strong></a> ·
-  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.7/tagfile-0.3.7-brownfield-amd64.deb">Ubuntu 24.04 x64</a> ·
+  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.8/tagfile-0.3.8-brownfield-setup.exe"><strong>Download for Windows 11 x64</strong></a> ·
+  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.8/tagfile-0.3.8-brownfield-amd64.deb">Ubuntu 24.04 x64</a> ·
   <a href="docs/examples/Coast.zip?raw=true">Try the sample files</a> ·
   <a href="README.md">简体中文</a>
 </p>
@@ -19,7 +19,7 @@ Tagfile is a local file manager for the folders you already use. Tag photos, not
 
 ![A search for +coast in Tagfile finds a lighthouse image and the trip notes. The preview shows the image alongside its tags and publishing status.](docs/images/preview-en.png)
 
-*Windows development preview. [v0.3.7](https://github.com/joker20020/tagfile/releases/tag/v0.3.7) uses a workspace dropdown. Workspace tabs and the new details layout shown here are still in development.*
+**[What’s new in v0.3.8](https://github.com/joker20020/tagfile/releases/tag/v0.3.8)** · Workspace tabs in both panes, side-by-side previews and metadata, and AI model connection tests.
 
 ## Find the lighthouse
 
