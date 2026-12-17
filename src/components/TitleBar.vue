@@ -77,7 +77,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <header class="title-bar" :class="{ 'sidebar-collapsed': collapsed }" :data-tray-enabled="trayEnabled" @contextmenu.prevent>
+  <header class="title-bar" :data-tray-enabled="trayEnabled" @contextmenu.prevent>
     <div
       class="drag-area"
       @mousedown.left.prevent="origin = { x: $event.screenX, y: $event.screenY }"
@@ -164,7 +164,7 @@ onUnmounted(() => {
   min-width: 0;
   height: 100%;
   gap: 7px;
-  padding-inline: 12px;
+  padding-inline: var(--sidebar-rail-width) 12px;
 }
 .drag-area img {
   width: 16px;
@@ -173,25 +173,16 @@ onUnmounted(() => {
 .sidebar-toggle {
   --toggle-size: 28px;
   position: absolute;
-  left: calc(var(--sidebar-width) - var(--toggle-size) - 16px);
+  left: calc((var(--sidebar-rail-width) - var(--toggle-size)) / 2);
   width: var(--toggle-size);
   height: var(--toggle-size);
   transition-property: background-color, color;
-}
-.sidebar-collapsed .sidebar-toggle {
-  left: calc((var(--sidebar-rail-width) - var(--toggle-size)) / 2);
-}
-.sidebar-collapsed .drag-area {
-  padding-left: var(--sidebar-rail-width);
 }
 .drag-area strong {
   font-size: 14px;
   font-weight: 600;
 }
 @media (max-width: 780px) {
-  .sidebar-toggle {
-    left: 42px;
-  }
   .drag-area strong {
     display: none;
   }

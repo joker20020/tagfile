@@ -143,6 +143,12 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path, wi
         def visible(selector):
             return main.evaluate(f"Boolean(document.querySelector({json.dumps(selector)})?.getClientRects().length)")
 
+        def title_positions():
+            return main.evaluate("""['.sidebar-toggle', '.drag-area img'].map(selector => {
+                const {x, y} = document.querySelector(selector).getBoundingClientRect();
+                return [x, y];
+            })""")
+
         def check_title_bar():
             host.wait(lambda: main.evaluate("""(() => {
                 const bar = document.querySelector('.title-bar');
@@ -153,12 +159,11 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path, wi
                 const icon = bounds(document.querySelector('#main-navigation [data-view=files] svg'));
                 const collapsed = bar.querySelector('.sidebar-toggle').ariaExpanded === 'false';
                 const center = rect => rect.left + rect.width / 2;
-                const aligned = collapsed
-                    ? Math.abs(center(toggle) - center(icon)) <= 1 && toggle.right < logo.left
-                    : logo.right < toggle.left && toggle.right <= bounds(document.querySelector('.app-sidebar')).right;
+                const aligned = !collapsed || Math.abs(center(toggle) - center(icon)) <= 1;
                 const buttons = [...bar.querySelectorAll(':scope > button:not(.sidebar-toggle)')];
                 return bounds(bar).height === 36 && search.top >= 3 && search.bottom <= bounds(bar).bottom - 3
-                    && aligned && Math.max(logo.right, toggle.right) < search.left && search.right < bounds(buttons[0]).left
+                    && aligned && toggle.right < logo.left && logo.right < search.left && search.right < bounds(buttons[0]).left
+                    && document.elementFromPoint(center(toggle), toggle.top + toggle.height / 2)?.closest('.sidebar-toggle')
                     && buttons.length === 3 && buttons.every(button => {
                         const rect = bounds(button);
                         return rect.width >= 44 && rect.height >= 32 &&
@@ -166,11 +171,13 @@ def test_desktop_shell_adapts_and_keeps_tool_views_accessible(mode, tmp_path, wi
                                 ?.closest('button') === button;
                     });
             })()"""), "title bar fits and all window buttons are clickable after resize")
+            assert title_positions() == initial_positions
 
         host.wait(lambda: visible('.entry-button'), "file browser mounted")
         assert resize(main.hwnd, None, 0, 0, round(1260 * scale), round(810 * scale), 0x0006)
         host.wait(lambda: main.evaluate('innerWidth > 1090'), "wide WebView viewport")
         host.wait(lambda: visible('.app-shell:not(.collapsed)'), "wide navigation after media query update", timeout=5)
+        initial_positions = title_positions()
         check_title_bar()
         click('.sidebar-toggle')
         host.wait(lambda: visible('.app-shell.collapsed'), "collapse navigation")
