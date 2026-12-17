@@ -5,7 +5,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "serpens-desktop==0.5.0",
     "serpens-updater==0.1.2",
-    "agentscope>=2.0.10,<2.1",
+    "agentscope[model-gemini]>=2.0.13,<2.1",
     "av>=19,<20",
     "keyring>=25",
     "markdown-it-py>=4.3,<5",

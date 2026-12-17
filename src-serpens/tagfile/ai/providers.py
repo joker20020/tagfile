@@ -15,6 +15,7 @@ from ..workspace.records import read_json, write_json
 
 
 ROLES = ("text", "vision")
+PROVIDERS = ("custom", "openai", "deepseek", "qwen", "glm", "kimi", "gemini", "anthropic")
 CREDENTIAL_SERVICE = "Tagfile AI"
 
 
@@ -54,6 +55,7 @@ class ModelConfig:
     model: str
     version: str
     api_key: str = field(repr=False)
+    provider: str = "custom"
 
 
 def _credential_backend():
@@ -110,21 +112,30 @@ class Providers:
 
     def settings(self):
         with self.lock:
-            return {role: ({key: self.rows[role][key] for key in ("endpoint", "model", "hasKey")}
-                           if role in self.rows else None) for role in ROLES}
+            return {
+                role: ({"provider": row.get("provider", "custom"), "endpoint": row["endpoint"],
+                        "model": row["model"], "hasKey": row["hasKey"]} if (row := self.rows.get(role)) else None)
+                for role in ROLES
+            }
 
-    def configure(self, role, endpoint, model, api_key=None):
+    def configure(self, role, endpoint, model, api_key=None, provider="custom"):
+        if provider not in PROVIDERS:
+            raise ProviderError("请选择支持的模型提供商。")
         if role not in ROLES or not model.strip() or len(model.strip()) > 256:
             raise ProviderError("请选择模型用途并输入有效的模型名称。")
         endpoint, model = _endpoint(endpoint), model.strip()
         with self.lock:
             old = self.rows.get(role)
-            if api_key is None and old and old["endpoint"] != endpoint and old["hasKey"]:
-                raise ProviderError("更换模型端点时，请重新输入密钥或明确清除它。")
-            if old and old["endpoint"] == endpoint and old["model"] == model and api_key is None:
+            same_service = old and old["endpoint"] == endpoint and old.get("provider", "custom") == provider
+            if api_key is None and old and not same_service and old["hasKey"]:
+                raise ProviderError("更换提供商或模型端点时，请重新输入密钥或明确清除它。")
+            if same_service and old["model"] == model and api_key is None:
                 return self.settings()
             secret = self._password(old) if api_key is None else api_key.strip()
-            row = {"endpoint": endpoint, "model": model, "hasKey": bool(secret), "version": str(uuid4())}
+            if not secret and provider != "custom":
+                raise ProviderError("请填写模型提供商的 API 密钥。")
+            row = {"provider": provider, "endpoint": endpoint, "model": model,
+                   "hasKey": bool(secret), "version": str(uuid4())}
             if secret:
                 try:
                     self._credentials().set_password(CREDENTIAL_SERVICE, row["version"], secret)
@@ -160,7 +171,8 @@ class Providers:
                 raise ProviderError("尚未配置适用的文本模型。" if role == "text" else "尚未配置多模态模型。")
             if expected_version is not None and row["version"] != expected_version:
                 raise ProviderError("模型配置已改变，请重新发起分析。")
-            return ModelConfig(role, row["endpoint"], row["model"], row["version"], self._password(row))
+            return ModelConfig(role, row["endpoint"], row["model"], row["version"], self._password(row),
+                               row.get("provider", "custom"))
 
 
 async def _wait_with_progress(awaitable, progress):
@@ -177,34 +189,79 @@ async def _wait_with_progress(awaitable, progress):
 
 
 def _model(config):
-    from agentscope.credential import OpenAICredential
-    from agentscope.model import OpenAIChatModel
-    from openai import DefaultAsyncHttpxClient
-
-    return OpenAIChatModel(
-        credential=OpenAICredential(api_key=config.api_key or "tagfile-local", base_url=config.endpoint),
-        model=config.model, stream=False, max_retries=0,
-        parameters=OpenAIChatModel.Parameters(max_tokens=2200, parallel_tool_calls=False),
-        client_kwargs={"timeout": 20, "max_retries": 0,
-                       "http_client": DefaultAsyncHttpxClient(follow_redirects=False)},
+    from agentscope.credential import (
+        AnthropicCredential, DashScopeCredential, DeepSeekCredential, GeminiCredential,
+        MoonshotCredential, OpenAICredential, ZhipuCredential,
     )
+
+    # Each credential selects AgentScope's own chat model and tool/message formatter.
+    credentials = {
+        "custom": OpenAICredential, "openai": OpenAICredential, "deepseek": DeepSeekCredential,
+        "qwen": DashScopeCredential, "glm": ZhipuCredential, "kimi": MoonshotCredential,
+        "gemini": GeminiCredential, "anthropic": AnthropicCredential,
+    }
+    credential_type = credentials[config.provider]
+    model_type = credential_type.get_chat_model_class()
+    parameters = {"max_tokens": 4096}
+    if config.provider in ("custom", "openai", "qwen"):
+        parameters["parallel_tool_calls"] = False
+    if config.provider in ("deepseek", "qwen", "kimi"):
+        parameters["thinking_enable"] = False
+    formatter = None
+    if config.role == "vision" and config.provider in ("deepseek", "glm"):
+        from agentscope.formatter import DeepSeekChatFormatter, ZhipuChatFormatter
+
+        formatter_type = DeepSeekChatFormatter if config.provider == "deepseek" else ZhipuChatFormatter
+        formatter = formatter_type(input_types=["text/plain", "image/*"])
+    if config.provider == "gemini":
+        import httpx
+
+        credential = credential_type(api_key=config.api_key)
+        client_kwargs = {"vertexai": False, "http_options": {
+            "base_url": config.endpoint, "api_version": "v1beta", "timeout": 20000,
+            "retry_options": {"attempts": 1}, "httpx_async_client": httpx.AsyncClient(follow_redirects=False, timeout=20),
+        }}
+    else:
+        if config.provider == "anthropic":
+            from anthropic import DefaultAsyncHttpxClient
+        else:
+            from openai import DefaultAsyncHttpxClient
+        credential = credential_type(api_key=config.api_key or "tagfile-local", base_url=config.endpoint)
+        client_kwargs = {"timeout": 20, "max_retries": 0, "http_client": DefaultAsyncHttpxClient(follow_redirects=False)}
+    return model_type(credential=credential, model=config.model, stream=False, max_retries=0,
+                      parameters=model_type.Parameters(**parameters), formatter=formatter, client_kwargs=client_kwargs)
+
+
+async def _close_model(model):
+    from agentscope.model import GeminiChatModel
+
+    if isinstance(model, GeminiChatModel):
+        await model.client.aio.aclose()
+        await model.client_kwargs["http_options"]["httpx_async_client"].aclose()
+        model.client.close()
+    else:
+        await model.client.close()
 
 
 async def _request_with_retries(operation):
-    from openai import APIConnectionError, APIStatusError, APITimeoutError, RateLimitError
+    import anthropic
+    import httpx
+    import openai
+    from google.genai.errors import APIError
 
     for attempt in range(3):
         try:
             return await operation()
-        except RateLimitError:
-            if attempt == 2:
-                raise ProviderError("模型端点限流，请稍后重新提交。") from None
-        except (APIConnectionError, APITimeoutError):
+        except (openai.APIConnectionError, anthropic.APIConnectionError, httpx.TransportError):
             if attempt == 2:
                 raise ProviderError("模型端点无法访问或请求超时，请检查连接后重试。") from None
-        except APIStatusError as err:
-            if err.status_code < 500 or err.status_code >= 600 or attempt == 2:
-                raise ProviderError(f"模型端点拒绝请求（HTTP {err.status_code}）。") from None
+        except (openai.APIStatusError, anthropic.APIStatusError, APIError) as err:
+            status = err.code if isinstance(err, APIError) else err.status_code
+            if status == 429:
+                if attempt == 2:
+                    raise ProviderError("模型端点限流，请稍后重新提交。") from None
+            elif not isinstance(status, int) or not 500 <= status < 600 or attempt == 2:
+                raise ProviderError(f"模型端点拒绝请求（HTTP {status}）。") from None
         await asyncio.sleep(2 ** attempt)
 
 
@@ -214,7 +271,7 @@ async def _completion(config, message):
         response = await _request_with_retries(lambda: model([message]))
         return "".join(block.text for block in response.content if block.type == "text")
     finally:
-        await model.client.close()
+        await _close_model(model)
 
 
 def _content(text, images):
@@ -271,7 +328,7 @@ async def _agent_reply(config, instruction, schema, progress, *, tools=()):
         except ValidationError:
             raise ProviderError("模型返回的结构化结果不符合要求。") from None
     finally:
-        await model.client.close()
+        await _close_model(model)
 
 
 def request_suggestions(config, annotation_schema, extraction, progress):
@@ -333,6 +390,9 @@ def test_connection(config):
                     results["errors"][kind] = "模型响应与能力测试预期不符。"
             except ProviderError as error:
                 results["errors"][kind] = str(error)
+            except Exception:
+                # SDK validation errors may contain request headers or response bodies.
+                results["errors"][kind] = "模型调用失败，请检查提供商、模型名称和端点。"
 
         await verify("text", lambda: _completion(config, _message("Reply with the single word TAGFILE.")),
                      lambda reply: "TAGFILE" in reply.upper())

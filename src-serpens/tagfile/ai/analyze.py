@@ -37,8 +37,8 @@ class AnalysisService:
     def settings(self):
         return self.providers.settings()
 
-    def configure(self, role, endpoint, model, api_key=None):
-        return self.providers.configure(role, endpoint, model, api_key)
+    def configure(self, role, endpoint, model, api_key=None, provider="custom"):
+        return self.providers.configure(role, endpoint, model, api_key, provider)
 
     def test(self, role):
         return test_connection(self.providers.config(role))
@@ -84,7 +84,7 @@ class AnalysisService:
                     raise ValueError("外部链接需要单独授权。")
             elif allow_external:
                 raise ValueError("请选中具体外部链接进行授权。")
-            row["models"] = {role: [options["endpoint"], options["model"]]
+            row["models"] = {role: [options["endpoint"], options["model"], options["provider"]]
                              for role, options in self.settings().items() if options is not None}
             rules[directory_id] = row
             write_json(self._rules_path(workspace_id), rules)
@@ -160,7 +160,9 @@ class AnalysisService:
         return inputs
 
     def _check_model_permission(self, entry, rule, config, background):
-        allowed = rule.get("models", {}).get(config.role) == [config.endpoint, config.model]
+        approved = rule.get("models", {}).get(config.role)
+        identity = [config.endpoint, config.model]
+        allowed = approved == [*identity, config.provider] or (config.provider == "custom" and approved == identity)
         if (background and not (allowed and rule.get("background"))) or (entry["kind"] == "link" and not allowed):
             raise PermissionError("该目录或外部链接尚未授权使用当前模型。")
         return bool(allowed and rule.get("autoWrite"))
@@ -295,6 +297,8 @@ class AnalysisService:
         self._check_model_permission(entry, rule, config, background)
         source_parts = [store.workspace_id, entry_id, extraction.digest, config.role, config.endpoint,
                         config.model, TEMPLATE_VERSION, field_revision(schema)]
+        if config.provider != "custom":
+            source_parts.append(config.provider)
         if clip is not None:
             source_parts.extend((SAMPLER_VERSION, clip))
         source_key = fingerprint(source_parts)

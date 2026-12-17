@@ -1,4 +1,4 @@
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from concurrent.futures import CancelledError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -30,13 +30,39 @@ def test_configuration_keeps_api_key_in_system_credential_backend(tmp_path):
     providers = Providers(tmp_path, credentials)
     settings = providers.configure("text", "http://localhost:9000/v1/chat/completions", "text-model", "sample-secret")
 
-    assert settings["text"] == {"endpoint": "http://localhost:9000/v1", "model": "text-model", "hasKey": True}
+    assert settings["text"] == {"provider": "custom", "endpoint": "http://localhost:9000/v1",
+                                "model": "text-model", "hasKey": True}
     assert "sample-secret" not in providers.path.read_text(encoding="utf-8")
     assert Providers(tmp_path, credentials).config("text").api_key == "sample-secret"
     with pytest.raises(ProviderError, match="重新输入密钥"):
         providers.configure("text", "https://another.example/v1", "text-model")
     providers.configure("text", "https://another.example/v1", "text-model", "")
     assert credentials.secrets == {}
+
+
+def test_legacy_provider_and_key_isolation(tmp_path):
+    from tagfile.ai.providers import ProviderError, Providers
+
+    credentials = MemoryCredentials()
+    providers = Providers(tmp_path, credentials)
+    endpoint = "https://example.org/v1"
+    providers.configure("text", endpoint, "legacy", "old-secret")
+    legacy = json.loads(providers.path.read_text(encoding="utf-8"))
+    del legacy["text"]["provider"]
+    providers.path.write_text(json.dumps(legacy), encoding="utf-8")
+    providers = Providers(tmp_path, credentials)
+    assert providers.settings()["text"]["provider"] == "custom"
+    assert providers.config("text").api_key == "old-secret"
+    with pytest.raises(ProviderError, match="重新输入密钥"):
+        providers.configure("text", endpoint, "legacy", provider="kimi")
+    with pytest.raises(ProviderError):
+        providers.configure("vision", endpoint, "m", provider="unknown")
+    with pytest.raises(ProviderError):
+        providers.configure("vision", endpoint, "m", provider="gemini")
+    providers.configure("vision", endpoint, "m", "vision-secret", "gemini")
+    providers.configure("text", endpoint, "m", "new-secret", "kimi")
+    assert Providers(tmp_path, credentials).config("vision").provider == "gemini"
+    assert set(credentials.secrets.values()) == {"vision-secret", "new-secret"}
 
 
 @pytest.fixture
@@ -47,6 +73,9 @@ def completions_server():
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             calls.append((self.path, request))
+            if self.path.endswith(":generateContent") or self.path == "/v1/messages":
+                self.native_response(request)
+                return
             content = request["messages"][-1]["content"]
             model = request["model"]
             tools = {tool["function"]["name"]: tool["function"] for tool in request.get("tools", [])}
@@ -80,7 +109,7 @@ def completions_server():
                         items = [{"kind": "tag", "key": "cabin", "value": "cabin", "evidence": evidence}]
                     response = self.tool_call(model, "GenerateStructuredOutput", {"items": items})
             else:
-                answer = "RED" if any(part["type"] == "image_url" for part in content) else "TAGFILE"
+                answer = "RED" if isinstance(content, list) and any(part["type"] == "image_url" for part in content) else "TAGFILE"
                 response = self.completion(model, answer)
             response = json.dumps(response).encode("utf-8")
             self.send_response(status)
@@ -88,6 +117,40 @@ def completions_server():
             self.send_header("Content-Length", str(len(response)))
             self.end_headers()
             self.wfile.write(response)
+
+        def native_response(self, request):
+            gemini = "contents" in request
+            body = json.dumps(request.get("contents", request.get("messages")))
+            tools = json.dumps(request.get("tools", []))
+            name = None
+            args = {}
+            if "GenerateStructuredOutput" in tools:
+                if "read_document" in tools and '"name": "read_document"' not in body:
+                    name = "read_document"
+                elif "read_annotation_schema" in tools and '"name": "read_annotation_schema"' not in body:
+                    name = "read_annotation_schema"
+                else:
+                    name = "GenerateStructuredOutput"
+                    args = {"token": "TAGFILE"} if "token" in tools else {"items": []}
+            answer = "RED" if "image/jpeg" in body else "TAGFILE"
+            if gemini:
+                signature = b64encode(f"signature-{len(calls)}".encode()).decode()
+                part = ({"functionCall": {"name": name, "args": args}, "thoughtSignature": signature}
+                        if name else {"text": answer})
+                response = {"candidates": [{"content": {"role": "model", "parts": [part]}, "finishReason": "STOP"}],
+                            "usageMetadata": {"promptTokenCount": 4, "candidatesTokenCount": 2, "totalTokenCount": 6}}
+            else:
+                part = ({"type": "tool_use", "name": name, "input": args, "id": f"toolu_{len(calls)}"}
+                        if name else {"type": "text", "text": answer})
+                response = {"id": "msg_1", "type": "message", "role": "assistant", "model": request["model"],
+                            "content": [part], "stop_reason": "tool_use" if name else "end_turn",
+                            "usage": {"input_tokens": 4, "output_tokens": 2}}
+            payload = json.dumps(response).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
 
         def log_message(self, format, *args):
             pass
@@ -115,6 +178,35 @@ def completions_server():
         finally:
             server.shutdown()
             thread.join()
+
+
+@pytest.mark.parametrize(("provider", "model"), [
+    ("deepseek", "deepseek-flash"), ("openai", "gpt-4.1-mini"), ("qwen", "qwen3.7-plus"),
+    ("glm", "glm-5.3-flash"), ("kimi", "kimi-k3.1-pro"),
+    ("gemini", "gemini-3.6-flash"), ("anthropic", "claude-haiku-5-5"),
+])
+def test_provider_agent_tools_and_images(provider, model, tmp_path, completions_server):
+    from PIL import Image
+    from tagfile.ai.extract import extract
+    from tagfile.ai.providers import Providers, request_suggestions, test_connection
+
+    endpoint, calls = completions_server
+    if provider in ("gemini", "anthropic"):
+        endpoint = endpoint.removesuffix("/v1")
+    providers = Providers(tmp_path, MemoryCredentials())
+    providers.configure("vision", endpoint, model, "test-key", provider)
+    config = providers.config("vision")
+    assert test_connection(config) == {"text": True, "image": True, "structured": True, "errors": {}}
+    image = tmp_path / "sample.jpg"
+    Image.new("RGB", (80, 80), "red").save(image)
+    assert request_suggestions(config, {}, extract(image), lambda: None).items == []
+    if provider == "gemini":
+        assert all(path == f"/v1beta/models/{model}:generateContent" for path, _ in calls)
+        assert "thoughtSignature" in json.dumps(calls[-1][1])
+    else:
+        route = "/v1/messages" if provider == "anthropic" else "/v1/chat/completions"
+        assert all(path == route and body["model"] == model for path, body in calls)
+    assert "image/jpeg" in json.dumps(calls[-1][1])
 
 
 def test_agentscope_sends_text_and_image_to_chat_completions(tmp_path, completions_server):

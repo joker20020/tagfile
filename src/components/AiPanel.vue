@@ -29,11 +29,19 @@ import {
 } from '@lucide/vue'
 import { integrationAction } from '../services/workspace'
 import { notify } from '../services/notify'
+import { modelProviders, type ModelProvider } from '@/lib/modelProviders'
 
 interface Model {
+  provider?: ModelProvider
   endpoint: string
   model: string
   hasKey: boolean
+}
+interface Capabilities {
+  text: boolean
+  image: boolean
+  structured: boolean
+  errors: Record<string, string>
 }
 interface Clip {
   start: number
@@ -79,9 +87,30 @@ const props = withDefaults(
 const emit = defineEmits<{ changed: [] }>()
 const settings = ref<Record<string, Model | null>>({})
 const role = ref('text')
+const provider = ref<ModelProvider>('deepseek')
+const preset = computed(() => modelProviders[provider.value])
+const suggestedModels = computed(() => role.value === 'vision' ? preset.value.vision : preset.value.text)
 const endpoint = ref('')
 const model = ref('')
 const apiKey = ref('')
+const clearKey = ref(false)
+const savedModel = computed(() => settings.value[role.value])
+const sameService = computed(() => (savedModel.value?.provider ?? 'custom') === provider.value &&
+  savedModel.value?.endpoint === endpoint.value.trim())
+const reuseKey = computed(() => sameService.value && savedModel.value?.hasKey && !clearKey.value)
+const needsKey = computed(() => !reuseKey.value && (provider.value !== 'custom' ||
+  (savedModel.value?.hasKey && !clearKey.value)))
+const dirty = computed(() => !sameService.value || model.value.trim() !== savedModel.value?.model ||
+  !!apiKey.value || clearKey.value)
+const capabilities = ref<Capabilities | null>(null)
+const checks = computed(() => {
+  const result = capabilities.value
+  if (!result) return []
+  const labels = { text: tr('text'), image: tr('testImage'), structured: tr('testTools') }
+  return (['text', 'image', 'structured'] as const)
+    .filter((key) => key !== 'image' || role.value === 'vision')
+    .map((key) => ({ key, label: labels[key], passed: result[key], error: result.errors?.[key] }))
+})
 const busy = ref(false)
 const background = ref(false)
 const autoWrite = ref(false)
@@ -221,10 +250,27 @@ async function probeVideo() {
 }
 
 function showModel() {
-  const config = settings.value[role.value]
-  endpoint.value = config?.endpoint ?? ''
-  model.value = config?.model ?? ''
+  const config = savedModel.value
+  selectProvider(config ? config.provider ?? 'custom' : 'deepseek')
+}
+
+function selectProvider(id: string) {
+  if (!Object.hasOwn(modelProviders, id)) return
+  provider.value = id as ModelProvider
+  const config = (savedModel.value?.provider ?? 'custom') === id ? savedModel.value : null
+  endpoint.value = config?.endpoint ?? preset.value.endpoint
+  model.value = config?.model ?? suggestedModels.value[0] ?? ''
   apiKey.value = ''
+  clearKey.value = false
+  capabilities.value = null
+}
+
+async function testConnection() {
+  if (dirty.value || !savedModel.value) return
+  await run(async () => {
+    capabilities.value = null
+    capabilities.value = await call<Capabilities>('test', { role: role.value })
+  })
 }
 
 async function reload() {
@@ -262,12 +308,14 @@ async function refresh() {
 }
 
 async function configure() {
+  if (!model.value.trim() || !endpoint.value.trim() || (needsKey.value && !apiKey.value.trim())) return
   await run(async () => {
     settings.value = await call('configure', {
       role: role.value,
-      endpoint: endpoint.value,
-      model: model.value,
-      ...(apiKey.value ? { apiKey: apiKey.value } : {}),
+      provider: provider.value,
+      endpoint: endpoint.value.trim(),
+      model: model.value.trim(),
+      ...(clearKey.value ? { apiKey: '' } : apiKey.value.trim() ? { apiKey: apiKey.value.trim() } : {}),
     })
     showModel()
     clearPreview()
@@ -358,6 +406,11 @@ function clearPreview() {
 }
 
 watch(role, showModel)
+watch(endpoint, () => {
+  apiKey.value = ''
+  clearKey.value = false
+}, { flush: 'sync' })
+watch([model, endpoint, apiKey, clearKey], () => { capabilities.value = null })
 watch(
   () => props.workspaceId,
   () => {
@@ -422,8 +475,36 @@ watch(
               </div>
             </div>
             <div class="field">
+              <span class="field-label">{{ tr('modelProvider') }}</span>
+              <div class="field-control">
+                <Choice
+                  :aria-label="tr('modelProvider')"
+                  :model-value="provider"
+                  :disabled="busy"
+                  @update:model-value="selectProvider"
+                >
+                  <SelectItem v-for="(item, id) in modelProviders" :key="id" :value="id">
+                    {{ id === 'custom' ? tr('customEndpoint') : item.name }}
+                  </SelectItem>
+                </Choice>
+              </div>
+            </div>
+            <div class="field ai-span">
               <span class="field-label">{{ tr('modelName') }}</span>
-              <div class="field-control"><Input :aria-label="tr('modelName')" v-model="model" required /></div>
+              <div class="field-control">
+                <Input :aria-label="tr('modelName')" v-model="model" :disabled="busy" :placeholder="tr('modelHint')" required />
+                <Button
+                  v-for="id in suggestedModels"
+                  :key="id"
+                  type="button"
+                  size="xs"
+                  :variant="id === model ? 'secondary' : 'outline'"
+                  :aria-pressed="id === model"
+                  :disabled="busy"
+                  @click="model = id"
+                >{{ id }}</Button>
+              </div>
+              <p v-if="role === 'vision'" class="mt-1 text-xs text-muted-foreground">{{ tr('visionModelHint') }}</p>
             </div>
             <div class="field ai-span">
               <span class="field-label">{{ tr('apiEndpoint') }}</span>
@@ -432,6 +513,7 @@ watch(
                   :aria-label="tr('apiEndpoint')"
                   v-model="endpoint"
                   type="url"
+                  :disabled="busy"
                   required
                   placeholder="http://127.0.0.1:8000/v1"
                 />
@@ -445,34 +527,36 @@ watch(
                   v-model="apiKey"
                   type="password"
                   autocomplete="off"
-                  :placeholder="settings[role]?.hasKey ? tr('saved') : ''"
+                  :disabled="busy || clearKey"
+                  :required="!!needsKey"
+                  :placeholder="reuseKey ? tr('saved') : savedModel?.hasKey && !clearKey ? tr('newModelKey') : ''"
                 />
+                <CheckField v-if="provider === 'custom' && savedModel?.hasKey" v-model="clearKey" :disabled="busy">
+                  {{ tr('clearModelKey') }}
+                </CheckField>
               </div>
             </div>
             <div class="flex items-center flex-wrap gap-2 ai-span">
-              <Button type="submit" size="sm" variant="default" :disabled="busy">{{ tr('saveSettings') }}</Button>
+              <Button type="submit" size="sm" variant="default" :disabled="busy || !dirty">{{ tr('saveSettings') }}</Button>
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                :disabled="busy || !settings[role]"
-                @click="
-                  run(async () => {
-                    const capabilities = await call<Record<string, boolean>>('test', { role })
-                    notify(
-                      'info',
-                      tr('capabilities') +
-                        Object.entries(capabilities)
-                          .filter(([, value]) => value)
-                          .map(([key]) => key)
-                          .join(tr('listSeparator')),
-                    )
-                  })
-                "
+                :disabled="busy || dirty || !savedModel"
+                @click="testConnection"
               >
                 <Connection />
                 {{ tr('testConnection') }}
               </Button>
+              <span v-if="dirty" class="text-xs text-muted-foreground">{{ tr('saveBeforeTesting') }}</span>
+            </div>
+            <div v-if="checks.length" class="ai-span grid gap-1.5 text-xs" role="status">
+              <div v-for="check in checks" :key="check.key" class="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary" :data-tone="check.passed ? 'success' : 'danger'">
+                  {{ check.label }} · {{ check.passed ? tr('testPassed') : tr('testFailed') }}
+                </Badge>
+                <span v-if="!check.passed" class="text-destructive">{{ check.error }}</span>
+              </div>
             </div>
           </form>
         </Disclosure>

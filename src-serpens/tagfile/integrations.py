@@ -105,7 +105,8 @@ def register_integrations(command, registry, jobs, device_dir, require_workspace
         if action == "state":
             return service.settings()
         if action == "configure":
-            return service.configure(values["role"], values["endpoint"], values["model"], values.get("apiKey"))
+            return service.configure(values["role"], values["endpoint"], values["model"], values.get("apiKey"),
+                                     values.get("provider", "custom"))
         if action == "test":
             return service.test(values["role"])
         raise ValueError("未知的模型操作")
