@@ -28,8 +28,10 @@ def tagged_name(name: str, tags: list[str], *, delimiter=" ", prefix="") -> str:
 
 
 class Sidecar:
-    def __init__(self, path: Path):
-        self.path = path / ".ts" / "tsm.json" if path.is_dir() else path.parent / ".ts" / (path.name + ".json")
+    def __init__(self, path: Path, *, directory=None):
+        if directory is None:
+            directory = path.is_dir()
+        self.path = path / ".ts" / "tsm.json" if directory else path.parent / ".ts" / (path.name + ".json")
 
     def read(self) -> dict:
         if self.path.parent.is_symlink() or self.path.parent.is_junction() or self.path.is_symlink():

@@ -27,14 +27,21 @@ def _date_match(tag: str, day: str) -> bool:
         return False
 
 
+def search_tokens(query: str):
+    return tuple(token.casefold() for token in shlex.split(query))
+
+
 def matches(entry: dict, query: str) -> bool:
+    return matches_tokens(entry, search_tokens(query))
+
+
+def matches_tokens(entry: dict, tokens: tuple[str, ...]) -> bool:
     tags = {value.casefold() for value in entry["tags"]}
     fields = {key.casefold(): value for key, value in entry["fields"].items()}
     text = " ".join([entry["path"], *entry["tags"], *(str(v) for v in fields.values()),
                      entry.get("description", "")]).casefold()
     any_tags = set()
-    for token in shlex.split(query):
-        key = token.casefold()
+    for key in tokens:
         if key.startswith("|") and len(key) > 1:
             any_tags.add(key[1:])
         elif key.startswith("+") and len(key) > 1:

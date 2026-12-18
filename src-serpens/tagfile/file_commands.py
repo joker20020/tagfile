@@ -5,35 +5,46 @@ from .preview import describe_preview, read_preview_chunk, thumbnail
 
 def register_files(command, *, registry, device_dir, watcher, view_lock, require_workspace,
                    permits_workspace, synchronization, analysis):
+    def attach_index(store, context):
+        if not context.app:
+            return
+        workspaceId = store.workspace_id
+        def notify():
+            if not store._released:
+                context.app.emit("workspace.changed", {"scope": "active", "workspaceId": workspaceId})
+
+        def changed():
+            try:
+                if store._released or not registry.get(workspaceId).available:
+                    return
+            except KeyError:
+                return
+            notify()
+            try:
+                service = analysis()
+                for rule in service.rules(workspaceId):
+                    if rule["background"]:
+                        service.analyze(workspaceId, [], directory_id=rule["directoryId"], background=True)
+            except (ImportError, OSError, RuntimeError, KeyError, ValueError):
+                pass
+
+        try:
+            watcher.watch(workspaceId, store.root, changed, refresh=store.search.refresh, ignore=device_dir)
+        except OSError:
+            pass  # Explicit rescan remains available on unsupported volumes.
+        store.search.start(notify)
+
     @command("entries.list", "workspace:read", workspaceId=str, directory=str, offset=int, limit=int, query=str)
     def entries(*, scope, workspaceId, directory, offset, limit, query, context):
         with view_lock:
             store = require_workspace(context, workspaceId)
-        if context.app and store.root.is_dir():
-            def changed():
-                try:
-                    if not registry.get(workspaceId).available:
-                        return
-                except KeyError:
-                    return
-                context.app.emit("workspace.changed", {"scope": "active", "workspaceId": workspaceId})
-                try:
-                    service = analysis()
-                    for rule in service.rules(workspaceId):
-                        if rule["background"]:
-                            service.analyze(workspaceId, [], directory_id=rule["directoryId"], background=True)
-                except (ImportError, OSError, RuntimeError, KeyError, ValueError):
-                    pass
-
-            try:
-                watcher.watch(workspaceId, store.root, changed)
-            except OSError:
-                pass  # Explicit refresh is available on unsupported volumes.
+        attach_index(store, context)
         virtual = ()
         if (device_dir / "sync" / "spaces" / workspaceId / "membership.json").is_file():
             virtual = [item for item in synchronization().status(workspaceId)["entries"]
                        if item["contentState"] == "notDownloaded"]
-        page = store.list_entries(directory, offset, limit, query, virtual=virtual)
+        page = store.list_entries(directory, offset, limit, query, virtual=virtual,
+                                  check_cancelled=context.check_cancelled)
         context.check_cancelled()
         with view_lock:
             if permits_workspace(context, workspaceId) and not query:
@@ -45,23 +56,28 @@ def register_files(command, *, registry, device_dir, watcher, view_lock, require
         if not query.strip() or not 1 <= limit <= 256 or offset < 0 or len(workspaceIds) > 32:
             raise ValueError("请输入搜索内容并选择工作空间")
         rows, total = [], 0
+        indexing = failed = False
         for workspace_id in dict.fromkeys(workspaceIds):
             context.check_cancelled()
             workspace = registry.get(workspace_id)
             if not workspace.available:
                 continue
             store = registry.store(workspace_id)
+            attach_index(store, context)
             next_page = 0
             while next_page is not None and next_page < offset + limit:
                 context.check_cancelled()
-                result = store.list_entries("", next_page, min(256, offset + limit - next_page), query)
+                result = store.list_entries("", next_page, min(256, offset + limit - next_page), query,
+                                            check_cancelled=context.check_cancelled)
+                indexing |= result["indexing"]
+                failed |= result["indexFailed"]
                 if next_page == 0:
                     total += result["total"]
-                rows.extend({**entry, "workspaceId": workspace.id, "workspaceName": workspace.root.name}
+                rows.extend({**entry, "workspaceId": workspace.id, "workspaceName": workspace.root.name or str(workspace.root)}
                             for entry in result["entries"])
                 next_page = result["nextOffset"]
         rows.sort(key=lambda row: (not row["directory"], row["path"].casefold(), row["path"], row["workspaceId"]))
-        return {"entries": rows[offset:offset + limit], "total": total,
+        return {"entries": rows[offset:offset + limit], "total": total, "indexing": indexing, "indexFailed": failed,
                 "nextOffset": offset + limit if offset + limit < total else None}
 
     @command("entries.preview", "workspace:read", workspaceId=str, entryId=str)

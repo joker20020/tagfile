@@ -61,7 +61,7 @@ interface Catalog {
   dragOrder?: boolean
 }
 
-const props = defineProps<{ workspaceId: string; directory: string; usedTags: string[] }>()
+const props = defineProps<{ workspaceId: string; directory: string; usedTags: string[]; revision: number }>()
 const emit = defineEmits<{
   query: [value: string]
   tag: [value: string]
@@ -170,7 +170,7 @@ async function refresh(manual = false) {
 }
 
 watch(
-  () => [props.workspaceId, props.directory],
+  () => [props.workspaceId, props.directory, props.revision],
   () => refresh(),
   { immediate: true },
 )

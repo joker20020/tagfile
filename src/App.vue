@@ -104,6 +104,8 @@ interface Page {
   entries: Entry[]
   total: number
   directoryId?: string
+  indexing?: boolean
+  indexFailed?: boolean
 }
 interface LinkedLocation {
   entry: Entry
@@ -123,6 +125,9 @@ interface Pane {
   entries: Entry[]
   query: string
   appliedQuery: string
+  searching: boolean
+  indexing: boolean
+  indexFailed: boolean
   page: number
   total: number
   marked: string[]
@@ -212,6 +217,9 @@ function newPane(space: Space | null = null, directory = space?.directory ?? '')
     entries: [],
     query: '',
     appliedQuery: '',
+    searching: false,
+    indexing: false,
+    indexFailed: false,
     page: 1,
     total: 0,
     marked: [],
@@ -287,6 +295,7 @@ watch([() => paneSpaceId(detailSide.value), () => detail.value?.id], () => {
 })
 const lastEdit = ref<{ entryId: string; operationId: string } | null>(null)
 const catalogOpen = ref(false)
+const catalogRevision = ref(0)
 const trashOpen = ref(false)
 const trash = ref<Entry[]>([])
 const operationOpen = ref(false)
@@ -464,7 +473,7 @@ function flushReload() {
   if (!reloadPending || busy.value || refreshing) return
   reloadPending = false
   refreshing = true
-  void reloadAll()
+  void reloadAll(true)
     .catch(() => {
       /* Explicit refresh can report an unavailable location. */
     })
@@ -479,12 +488,76 @@ function operate<T = unknown>(command: string, args: Record<string, unknown> = {
   return workspaceCommand<T>(target, command, args)
 }
 
-async function load(side: Side) {
+const searches: Partial<Record<Side, AbortController>> = {}
+const refreshAfterSearch = new Set<Side>()
+
+function stopSearch(side: Side) {
+  searches[side]?.abort()
+  delete searches[side]
+  refreshAfterSearch.delete(side)
+  panes[side].searching = false
+}
+
+function emptyPaneLabel(pane: Pane) {
+  if (pane.searching) return tr('searchingFiles')
+  if (!pane.appliedQuery) return tr('thisFolderIsEmpty')
+  return pane.indexing ? tr('buildingSearchIndex') : tr('noMatchingFiles')
+}
+
+function applyPage(side: Side, result: Page) {
+  const pane = panes[side]
+  pane.entries = result.entries
+  pane.indexing = !!result.indexing
+  pane.indexFailed = !!result.indexFailed
+  pane.total = result.total
+  if (result.directoryId !== undefined) pane.directoryId = result.directoryId
+  const refreshed = result.entries.find((item) => item.id === pane.selected?.id)
+  if (refreshed) pane.selected = refreshed
+  else if (pane.selected && pane.page === 1) pane.selected = null
+}
+
+async function searchPane(side: Side, id: string, query: string, offset: number, restored?: TabLocation) {
+  const pane = panes[side]
+  const controller = new AbortController()
+  searches[side] = controller
+  pane.searching = true
+  const revision = pane.revision
+  const current = () => !controller.signal.aborted && revision === pane.revision && paneSpaceId(side) === id
+  const args = { scope: 'active', workspaceId: id, directory: pane.directory, query }
+  const options = { signal: controller.signal, timeoutMs: 30_000 }
+  try {
+    const result = across.value
+      ? await invoke<Page>('entries.searchSpaces', {
+          scope: 'active',
+          workspaceIds: spaces.value.filter((item) => item.available).map((item) => item.id),
+          query, offset, limit: 100,
+        }, options)
+      : await invoke<Page>('entries.list', { ...args, offset, limit: 100 }, options)
+    if (!current()) return
+    applyPage(side, result)
+    if (restored && !pane.selected) restoreSelection(pane, restored)
+    if (pane.page > 1 && !result.entries.length) {
+      pane.page = Math.max(1, Math.ceil(result.total / 100))
+      await load(side)
+    }
+  } catch (failure) {
+    if (current()) notify('error', failure instanceof Error && failure.message ? failure.message : tr('searchFailed'))
+  } finally {
+    if (searches[side] === controller) {
+      const needsRefresh = refreshAfterSearch.has(side)
+      stopSearch(side)
+      if (needsRefresh) requestReload()
+    }
+  }
+}
+
+async function load(side: Side, restored?: TabLocation) {
+  stopSearch(side)
   const pane = panes[side]
   const space = pane.space
   if (!space?.available) return
   const revision = ++pane.revision
-  const query = pane.query.trim()
+  const query = pane.appliedQuery
   const offset = (pane.page - 1) * 100
   const link = pane.link
   if (link) {
@@ -518,42 +591,28 @@ async function load(side: Side) {
     }
     return
   }
-  const result =
-    across.value && query
-      ? await invoke<Page>(
-          'entries.searchSpaces',
-          {
-            scope: 'active',
-            workspaceIds: spaces.value.filter((item) => item.available).map((item) => item.id),
-            query,
-            offset,
-            limit: 100,
-          },
-          { timeoutMs: 30_000 },
-        )
-      : await operate<Page>('entries.list', {
-          workspaceId: space.id,
-          directory: pane.directory,
-          query,
-          offset,
-          limit: 100,
-        })
+  if (query) {
+    void searchPane(side, space.id, query, offset, restored)
+    return
+  }
+  const result = await operate<Page>('entries.list', {
+    workspaceId: space.id, directory: pane.directory, query, offset, limit: 100,
+  })
   if (revision !== pane.revision || space.id !== paneSpaceId(side)) return
-  pane.appliedQuery = query
-  pane.entries = result.entries
-  pane.total = result.total
-  if (result.directoryId !== undefined) pane.directoryId = result.directoryId
-  const refreshed = result.entries.find((item) => item.id === pane.selected?.id)
-  if (refreshed) pane.selected = refreshed
-  else if (pane.selected && !query && pane.page === 1) pane.selected = null
+  applyPage(side, result)
   if (pane.page > 1 && !result.entries.length) {
     pane.page = Math.max(1, Math.ceil(result.total / 100))
     await load(side)
   }
 }
 
-async function reloadAll() {
-  const loads = await Promise.allSettled(visibleSides.value.map(load))
+async function reloadAll(passive = false) {
+  const sides = visibleSides.value.filter((side) => {
+    if (!passive || !panes[side].searching) return true
+    refreshAfterSearch.add(side)
+    return false
+  })
+  const loads = await Promise.allSettled(sides.map((side) => load(side)))
   const failure = loads.find((result) => result.status === 'rejected')
   if (failure?.status === 'rejected') throw failure.reason
 }
@@ -590,6 +649,7 @@ async function refreshWorkspaceStatus(explicit = false) {
       if (!current) continue
       pane.space = current
       if (previous.available === current.available && previous.path === current.path) continue
+      stopSearch(side)
       pane.revision++
       pane.entries = []
       pane.marked = []
@@ -664,7 +724,13 @@ function restoreTabs(side: Side, fallback: string | null) {
   return fallback
 }
 
+function restoreSelection(pane: Pane, saved: TabLocation) {
+  pane.selected = pane.entries.find((item) => item.id === saved.selection) ?? null
+  pane.marked = saved.marked.filter((id) => pane.entries.some((item) => item.id === id))
+}
+
 async function mountPane(side: Side, space: Space | null, directory?: string) {
+  stopSearch(side)
   finishDrag()
   const pane = panes[side]
   if (pane.space && tabIds[side].includes(pane.space.id)) {
@@ -679,12 +745,12 @@ async function mountPane(side: Side, space: Space | null, directory?: string) {
   locations[side].delete(space.id)
   if (saved) {
     pane.page = saved.page
-    pane.query = saved.appliedQuery
+    pane.appliedQuery = saved.appliedQuery
     pane.link = saved.link
   }
   if (!space.available) return
   try {
-    await load(side)
+    await load(side, saved || undefined)
   } catch (failure) {
     if (!pane.directory && !pane.link) throw failure
     pane.directory = ''
@@ -693,8 +759,7 @@ async function mountPane(side: Side, space: Space | null, directory?: string) {
     await load(side)
   }
   if (saved && pane.space?.id === space.id) {
-    pane.selected = pane.entries.find((item) => item.id === saved.selection) ?? null
-    pane.marked = saved.marked.filter((id) => pane.entries.some((item) => item.id === id))
+    if (!pane.searching) restoreSelection(pane, saved)
     pane.query = saved.query
   }
 }
@@ -819,6 +884,7 @@ async function navigate(side: Side, path: string) {
     pane.selected = null
     pane.marked = []
     pane.query = ''
+    pane.appliedQuery = ''
     pane.page = 1
     await load(side)
   })
@@ -828,6 +894,7 @@ async function goToPage(side: Side, page = 1) {
   await run(async () => {
     focused.value = side
     panes[side].page = page
+    panes[side].appliedQuery = panes[side].query.trim()
     await load(side)
   })
 }
@@ -840,6 +907,7 @@ async function searchTags(value: string) {
 function toggleDual() {
   dual.value = !dual.value
   if (!dual.value) {
+    stopSearch('right')
     finishDrag()
     focused.value = 'left'
     if (detailSide.value === 'right') detailsOpen.value = false
@@ -969,6 +1037,7 @@ async function bulk(changes: Record<string, unknown>, target?: Entry) {
     const failures = results.flatMap((result) => (result.error ? [result.error] : []))
     if (failures.length) notify('error', failures.join(' · '))
     saved = !failures.length
+    if ((changes.tag || changes.tags) && results.some((result) => result.entry)) catalogRevision.value++
     await reloadAll()
   })
   return saved
@@ -1434,25 +1503,29 @@ onMounted(async () => {
   }
   window.addEventListener('keydown', onShortcut)
   narrowLayout.addEventListener('change', updateSidebar)
-  await run(initializePanes)
+  await run(async () => {
+    try {
+      removeSubscription = await listen<{ workspaceId: string }>(
+        'workspace.changed',
+        { scope: 'active' },
+        (payload) => {
+          if (visibleSides.value.some((side) => paneSpaceId(side) === payload.workspaceId ||
+              (across.value && panes[side].appliedQuery))) requestReload()
+        },
+      )
+    } catch {
+      /* Explicit refresh remains available. */
+    }
+    await initializePanes()
+  })
   availabilityTimer = window.setInterval(() => {
     void refreshWorkspaceStatus().catch(() => {
       /* The workspace page offers an explicit refresh. */
     })
   }, 4000)
-  try {
-    removeSubscription = await listen<{ workspaceId: string }>(
-      'workspace.changed',
-      { scope: 'active' },
-      (payload) => {
-        if (visibleSides.value.some((side) => paneSpaceId(side) === payload.workspaceId)) requestReload()
-      },
-    )
-  } catch {
-    /* Explicit refresh remains available. */
-  }
 })
 onUnmounted(() => {
+  for (const side of tabSides) stopSearch(side)
   window.clearInterval(availabilityTimer)
   window.removeEventListener('keydown', onShortcut)
   narrowLayout.removeEventListener('change', updateSidebar)
@@ -1865,8 +1938,12 @@ onUnmounted(() => {
                           :title="tr('sourceUnavailableShowingALocallySaved')"
                         />
                         <div class="pane-controls">
+                          <span v-if="panes[side].searching" role="status" class="text-xs text-muted-foreground">
+                            {{ tr('searchingFiles') }}
+                          </span>
                           <Button
                             v-if="panes[side].appliedQuery"
+                            :aria-label="tr('clearFilters')"
                             class="max-w-36"
                             variant="secondary"
                             size="xs"
@@ -1933,7 +2010,7 @@ onUnmounted(() => {
                             v-if="!panes[side].entries.length"
                             class="min-h-full"
                             :description="
-                              panes[side].appliedQuery ? tr('noMatchingFiles') : tr('thisFolderIsEmpty')
+                              emptyPaneLabel(panes[side])
                             "
                           />
                           <EntryCollection
@@ -2025,6 +2102,9 @@ onUnmounted(() => {
                         <div class="pane-footer">
                           <span class="text-primary" v-if="panes[side].marked.length">
                             {{ tr('selectedItems', { count: panes[side].marked.length }) }}
+                          </span>
+                          <span v-if="panes[side].indexing || panes[side].indexFailed" role="status" class="truncate text-xs text-muted-foreground">
+                            {{ panes[side].indexing ? tr('buildingSearchIndex') : tr('indexFailed') }}
                           </span>
                           <Pager
                             :page="panes[side].page"
@@ -2489,6 +2569,7 @@ onUnmounted(() => {
         :workspace-id="active.id"
         :directory="currentPane.directory"
         :used-tags="usedTags"
+        :revision="catalogRevision"
         @query="searchTags"
         @tag="(value) => bulk({ tag: value })"
         @fields="(value) => (fields = value)"

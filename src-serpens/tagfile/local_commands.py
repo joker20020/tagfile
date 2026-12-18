@@ -16,6 +16,9 @@ def register_local(command, require_workspace, jobs, pick_external, device_dir, 
         data["personalGroups"] = personal.read()["groups"]
         data["locationGroups"] = []
         if store is not None:
+            # Older workspaces may have native tags but no library yet. Keep reads side-effect free.
+            if "collectMax" not in data:
+                catalog.include_existing(data, store.listing_snapshot().metadata)
             root = store._resolve(directory)
             path = root / ".ts" / "tsl.json"
             if path.is_file() and not path.parent.is_junction() and not path.parent.is_symlink() and not path.is_symlink():
@@ -71,7 +74,7 @@ def register_local(command, require_workspace, jobs, pick_external, device_dir, 
                 with personal_lock:
                     personal.groups(values["groups"])
             elif action == "collect":
-                catalog.collection(values["maximum"])
+                catalog.collection(values["maximum"], metadata=store.listing_snapshot().metadata)
             elif action == "tagPreferences":
                 catalog.tag_preferences(values["defaultColor"], values["defaultTextColor"], values["dragOrder"])
             elif action == "field":

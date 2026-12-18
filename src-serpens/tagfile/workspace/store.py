@@ -1,17 +1,39 @@
 from contextlib import closing
+import heapq
+import os
 from pathlib import Path, PurePosixPath
 import sqlite3
+from stat import S_ISDIR
 from threading import RLock
 from uuid import UUID, uuid4, uuid5
 
 from ..catalog.compat import Sidecar, filename_tags, tagged_name, transfer_sidecar
 from ..catalog.schema import Catalog
-from ..catalog.search import matches
+from ..catalog.search import matches_tokens, search_tokens
 from ..platform.files import open_default, preview_text
 from .files import FileManager, list_attributes
 from .links import Links
 from .mount import verify_workspace_mount
 from .records import read_json, write_json
+from .search_index import SearchIndex
+
+
+class _Listing:
+    """Read the catalog once and index native metadata once per directory walk."""
+
+    def __init__(self, store):
+        self.catalog = store.catalog
+        self.schema = self.catalog.read()
+        self.metadata = store._metadata(store._internal)
+        self.paths = {}
+        self.missing = {}
+        for row in self.metadata.values():
+            if row.get("deleted"):
+                continue
+            self.paths.setdefault(row["path"], row)
+            identity = row.get("filesystemId")
+            if identity and not (store.root / row["path"]).exists():
+                self.missing.setdefault(identity, []).append(row)
 
 
 class WorkspaceStore:
@@ -25,6 +47,9 @@ class WorkspaceStore:
         self.root_identity = root_identity
         self._released = False
         self._lock = RLock()
+        self._snapshot = None
+        self._snapshot_version = None
+        self.search = SearchIndex(self)
         self.files = FileManager(self)
         self.links = Links(self)
 
@@ -74,18 +99,25 @@ class WorkspaceStore:
                 values[item["id"]] = item
         return values
 
-    def _entry(self, path: Path, metadata: dict[str, dict], *, listing=False) -> dict:
+    def _entry(self, path: Path, metadata: dict[str, dict], *, listing=False, snapshot=None,
+               info=None, sidecars=True) -> dict:
         relative = path.relative_to(self.root).as_posix()
-        stat = path.stat()
+        stat = info if info is not None else path.stat()
         filesystem_id = f"{stat.st_dev}:{stat.st_ino}" if stat.st_ino else None
         identity = str(uuid5(UUID(self.workspace_id), relative))
-        item = next((row for row in metadata.values() if row["path"] == relative and not row.get("deleted")), {})
+        if snapshot is not None:
+            item = snapshot.paths.get(relative, {})
+        else:
+            item = next((row for row in metadata.values() if row["path"] == relative and not row.get("deleted")), {})
         if not item and filesystem_id and stat.st_nlink <= 1:
-            candidates = [row for row in metadata.values() if row.get("filesystemId") == filesystem_id
-                          and not row.get("deleted") and not (self.root / row["path"]).exists()]
+            if snapshot is not None:
+                candidates = snapshot.missing.get(filesystem_id, [])
+            else:
+                candidates = [row for row in metadata.values() if row.get("filesystemId") == filesystem_id
+                              and not row.get("deleted") and not (self.root / row["path"]).exists()]
             if len(candidates) == 1:
                 item = candidates[0]
-        directory = path.is_dir()
+        directory = S_ISDIR(stat.st_mode)
         kind = "entry"
         target_kind = None
         if not directory and path.suffix.casefold() == ".taglink":
@@ -98,15 +130,23 @@ class WorkspaceStore:
                 pass
         if not item and identity in metadata:
             identity = str(uuid5(UUID(identity), filesystem_id or relative))
-        settings = self.catalog.format_for(relative)
-        _, embedded = filename_tags(path.name, delimiter=settings["delimiter"], prefix=settings["prefix"])
-        sidecar = Sidecar(path)
+        catalog = snapshot.catalog if snapshot is not None else self.catalog
+        schema = snapshot.schema if snapshot is not None else catalog.read()
+        embedded = []
+        if "[" in path.name:
+            settings = catalog.format_for(relative, data=schema)
+            _, embedded = filename_tags(path.name, delimiter=settings["delimiter"], prefix=settings["prefix"])
+        alternate = []
         description = ""
-        try:
-            alternate = sidecar.tags() if kind != "link" else []
-            description = sidecar.read().get("description", "") if kind != "link" else ""
-        except ValueError:
-            alternate = []
+        if sidecars and kind != "link":
+            try:
+                data = Sidecar(path, directory=directory).read()
+                if isinstance(data, dict):
+                    alternate = [tag["title"] for tag in data.get("tags") or []
+                                 if isinstance(tag, dict) and isinstance(tag.get("title"), str)]
+                    description = data.get("description", "")
+            except (ValueError, PermissionError, FileNotFoundError):
+                pass
         external_tags = list(dict.fromkeys([*embedded, *alternate]))
         known = set(item.get("externalTags", []))
         if "externalTags" in item:
@@ -117,62 +157,186 @@ class WorkspaceStore:
         return {
             "id": item.get("id", identity), "name": path.name, "path": relative, "directory": directory,
             "revision": item.get("revision", 0), "tags": list(dict.fromkeys(tags)),
-            "fields": self.catalog.display_fields(item.get("fields", {})), "kind": kind, "filesystemId": filesystem_id,
+            "fields": catalog.display_fields(item.get("fields", {}), data=schema), "kind": kind, "filesystemId": filesystem_id,
             "sources": {key: value.copy() for key, value in item.get("sources", {}).items()},
             "externalTags": external_tags, "description": description if isinstance(description, str) else "",
             "targetKind": target_kind,
             **(list_attributes(stat, directory) if listing else {}),
         }
 
+    def listing_snapshot(self, *, refresh=False):
+        with self._lock:
+            internal = self._internal
+
+            def modified(path):
+                try:
+                    return path.stat().st_mtime_ns
+                except FileNotFoundError:
+                    return None
+
+            # Native records and schemas are published by atomic replacement. Reuse the
+            # parsed metadata until a write, filesystem event or schema change invalidates it.
+            version = (modified(internal / "entries"), modified(internal / "schema" / "catalog.json"))
+            if refresh or self._snapshot is None or version != self._snapshot_version:
+                self._snapshot = _Listing(self)
+                self._snapshot_version = version
+            return self._snapshot
+
+    def _walk(self, current, snapshot, recursive, check, *, indexing=False):
+        pending = [current]
+        while pending:
+            parent = pending.pop()
+            check()
+            try:
+                if parent != current and (parent.is_symlink() or parent.is_junction()):
+                    continue
+                with os.scandir(parent) as iterator:
+                    children = []
+                    has_sidecars = False
+                    for child in iterator:
+                        check()
+                        name = child.name.casefold()
+                        if name == ".ts":
+                            has_sidecars = True
+                        elif name != ".tagfile":
+                            children.append(child)
+            except OSError:
+                if parent == current:
+                    raise
+                continue  # Protected system folders and folders removed during a walk.
+            prefix = parent.relative_to(self.root).as_posix()
+            prefix = "" if prefix == "." else prefix + "/"
+            for child in children:
+                check()
+                try:
+                    if child.is_symlink() or child.is_junction():
+                        continue
+                    folder = child.is_dir(follow_symlinks=False)
+                    relative = prefix + child.name
+                    if folder and recursive:
+                        if Path(child.path) == self.index_path.parent.parent:
+                            continue  # Never index our own device cache on a system drive.
+                        pending.append(Path(child.path))
+                    sidecars = (Path(child.path) / ".ts").is_dir() if folder else has_sidecars
+                    # An ordinary untagged file needs only its relative path in the index.
+                    if (indexing and not sidecars and not snapshot.missing and relative not in snapshot.paths
+                            and "[" not in child.name and not child.name.casefold().endswith(".taglink")):
+                        yield {"path": relative, "directory": folder}
+                        continue
+                    # Windows DirEntry.stat() may omit the file ID needed to follow external renames.
+                    path = Path(child.path)
+                    info = path.stat(follow_symlinks=False) if os.name == "nt" else child.stat(follow_symlinks=False)
+                    row = self._entry(path, snapshot.metadata, listing=True, snapshot=snapshot,
+                                      info=info, sidecars=sidecars)
+                except OSError:
+                    continue
+                yield row
+
+    def index_tree(self, directory, stamp, progress=None):
+        snapshot = self.listing_snapshot(refresh=True)
+        current = self._resolve(directory)
+        total, batch = 0, []
+
+        def check():
+            if self._released:
+                raise FileNotFoundError("Workspace detached")
+
+        # Seed the first search immediately, even if the tagged folder is deep in a large drive.
+        if not directory:
+            for item in snapshot.paths.values():
+                if (item["tags"] or item["fields"]) and (self.root / item["path"]).exists():
+                    batch.append(item)
+                    if len(batch) >= 512:
+                        self.search.write(batch, stamp=stamp)
+                        batch.clear()
+            if batch:
+                self.search.write(batch, stamp=stamp)
+                batch.clear()
+        for row in self._walk(current, snapshot, True, check, indexing=True):
+            batch.append(row)
+            total += 1
+            if len(batch) == 512:
+                self._internal
+                if progress:
+                    progress(total, 0)
+                self.search.write(batch, stamp=stamp)
+                batch.clear()
+        if batch:
+            self.search.write(batch, stamp=stamp)
+        if progress:
+            progress(total, total)
+        return total
+
+    def _index_rows(self, rows):
+        with self._lock:
+            self._internal
+            with closing(self._connect()) as index, index:
+                index.executemany("INSERT OR REPLACE INTO files VALUES (?, ?)",
+                                  [(item["id"], item["path"]) for item in rows])
+
     def list_entries(self, directory: str, offset: int, limit: int, query: str = "", *, recursive=False,
-                     virtual=()) -> dict:
+                     virtual=(), check_cancelled=lambda: None) -> dict:
         if offset < 0 or not 1 <= limit <= 256:
             raise ValueError("页大小必须在 1 到 256 之间。")
-        with self._lock:
-            current = self._resolve(directory)
-            metadata = self._metadata(self._internal)
-            pending = [current]
-            rows = []
-            term = query.strip().casefold()
-            while pending:
-                parent = pending.pop()
-                for path in parent.iterdir():
-                    if path.name.casefold() in {".tagfile", ".ts"} or path.is_symlink() or path.is_junction():
-                        continue
-                    row = self._entry(path, metadata, listing=True)
-                    if (term or recursive) and row["directory"]:
-                        pending.append(path)
-                    if not term or matches(row, query):
-                        rows.append(row)
-            observed = {row["path"] for row in rows}
-            for row in virtual:
-                relative = PurePosixPath(row["path"])
-                scope = PurePosixPath(directory)
-                inside = relative.is_relative_to(scope) if term or recursive else relative.parent == scope
-                if row["path"] not in observed and inside and (not term or matches(row, query)):
+        check_cancelled()
+        tokens = search_tokens(query)
+        current = self._resolve(directory)
+        if tokens and not self.search.started and not self.search.complete():
+            # Headless callers have no watcher. Populate the index once before their first query.
+            self.search.rebuild()
+        snapshot = self.listing_snapshot(refresh=not self.search.started and not tokens)
+        folder = self._entry(current, snapshot.metadata, snapshot=snapshot) if current != self.root else None
+        rows, total = [], 0
+        if tokens:
+            start = 0 if virtual else offset
+            total, paths = self.search.find(directory, tokens, offset + limit - start, check_cancelled,
+                                            offset=start, fields=snapshot.schema["fields"])
+            for relative in paths:
+                check_cancelled()
+                try:
+                    path = self._resolve(relative)
+                    row = self._entry(path, snapshot.metadata, listing=True, snapshot=snapshot)
+                except (OSError, ValueError):
+                    total -= 1
+                    continue
+                if matches_tokens(row, tokens):
                     rows.append(row)
-            rows.sort(key=lambda item: (not item["directory"], item["path"].casefold(), item["path"]))
-            page = rows[offset:offset + limit]
-            folder = self._entry(current, metadata) if current != self.root else None
-            with closing(self._connect()) as index, index:
-                index.executemany(
-                    "INSERT OR REPLACE INTO files VALUES (?, ?)",
-                    [(item["id"], item["path"]) for item in page + ([folder] if folder else [])],
-                )
-            return {
-                "entries": page, "total": len(rows), "directoryId": folder["id"] if folder else "",
-                "nextOffset": offset + limit if offset + limit < len(rows) else None,
-            }
+                else:
+                    total -= 1
+        else:
+            def entries():
+                nonlocal total
+                for row in self._walk(current, snapshot, recursive, check_cancelled):
+                    total += 1
+                    yield row
+
+            rows = heapq.nsmallest(offset + limit, entries(),
+                                   key=lambda row: (not row["directory"], row["path"].casefold(), row["path"]))
+
+        observed = {row["path"] for row in rows}
+        scope = PurePosixPath(directory)
+        for row in virtual:
+            check_cancelled()
+            relative = PurePosixPath(row["path"])
+            inside = scope in relative.parents if tokens or recursive else relative.parent == scope
+            if row["path"] not in observed and inside and (not tokens or matches_tokens(row, tokens)):
+                rows.append(row)
+                total += 1
+        rows.sort(key=lambda row: (not row["directory"], row["path"].casefold(), row["path"]))
+        page = rows[:limit] if tokens and not virtual else rows[offset:offset + limit]
+        check_cancelled()
+        self._index_rows(page + ([folder] if folder else []))
+        return {
+            "entries": page, "total": total, "directoryId": folder["id"] if folder else "",
+            "nextOffset": offset + limit if offset + limit < total else None,
+            "indexing": self.search.indexing, "indexFailed": self.search.failed,
+        }
 
     def rescan(self, progress):
-        with self._lock:
-            offset, total = 0, 0
-            while offset is not None:
-                page = self.list_entries("", offset, 256, recursive=True)
-                progress(min(offset + 256, page["total"]), page["total"])
-                total = page["total"]
-                offset = page["nextOffset"]
-            return {"entries": total}
+        result = self.search.rebuild(progress)
+        if self.search.notify:
+            self.search.notify()
+        return result
 
     def entry_path(self, entry_id: str) -> Path:
         with self._lock:
@@ -222,6 +386,7 @@ class WorkspaceStore:
     def observe(self, path):
         row = self._entry(path, self._metadata(self._internal))
         self.remember(row["id"], row["path"])
+        self.search.update(row)
         return row
 
     def record(self, entry, request, operation_id, before=None):
@@ -242,6 +407,8 @@ class WorkspaceStore:
             }
             write_json(internal / "history" / self.actor / f"{sequence:020}.json", record)
             write_json(internal / "entries" / f"{entry['id']}.json", entry)
+            self._snapshot = None
+            self.search.update(entry, before)
             return entry
 
     def relocate_children(self, source, destination, *, copying):
@@ -305,7 +472,8 @@ class WorkspaceStore:
                         raise ValueError("操作 ID 已用于其他变更。")
                     return record["entry"]
             path = self.entry_path(entry_id)
-            entry = self._entry(path, self._metadata(internal))
+            metadata = self._metadata(internal)
+            entry = self._entry(path, metadata)
             before = {**entry, "fields": entry["fields"].copy(), "tags": entry["tags"][:],
                       "sources": {key: value.copy() for key, value in entry["sources"].items()}}
             if entry["revision"] != expected:
@@ -337,7 +505,8 @@ class WorkspaceStore:
                     sources[change["field"]] = source
             committed = self.record(entry, request, operation_id, before)
             if "tag" in change or "tags" in change:
-                self.catalog.collect(committed["tags"])
+                metadata[entry_id] = committed
+                self.catalog.collect(committed["tags"], metadata=metadata)
             return committed
 
     def _project_tags(self, path, entry):

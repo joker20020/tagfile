@@ -504,6 +504,8 @@ class Replica:
             if any(old.get(key) != value for key, value in portable.items()):
                 portable["revision"] = old.get("revision", 0) + 1
                 write_json(internal / "entries" / f"{identity}.json", portable)
+                indexed = portable if info else {**portable, "deleted": True}
+                self.store.search.update(indexed, old)
             if not portable["deleted"]:
                 self.store.remember(identity, entry["path"])
         for conflict in conflicts:

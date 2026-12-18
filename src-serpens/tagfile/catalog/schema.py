@@ -17,6 +17,9 @@ def _field_owners(fields):
     return owners
 
 
+DEFAULT_COLLECTION_LIMIT = 1000
+
+
 class Catalog:
     def __init__(self, root):
         self.path = root / "schema" / "catalog.json"
@@ -43,16 +46,21 @@ class Catalog:
             data.update(values)
         return self._save(data)
 
-    def format_for(self, relative):
-        data = self.read()
+    def format_for(self, relative, *, data=None):
+        if data is None:
+            data = self.read()
+        if not data.get("locations"):
+            return data
         folders = PurePosixPath(relative)
         for parent in (folders, *folders.parents):
             if str(parent) in data.get("locations", {}):
                 return data["locations"][str(parent)]
         return data
 
-    def collection(self, maximum):
+    def collection(self, maximum, *, metadata=None):
         data = self.read()
+        if metadata is not None:
+            self.include_existing(data, metadata)
         data["collectMax"] = min(1000, max(0, int(maximum)))
         return self._save(data)
 
@@ -66,22 +74,46 @@ class Catalog:
         return self._save({**self.read(), "defaultColor": color,
                            "defaultTextColor": text_color, "dragOrder": drag_order})
 
-    def collect(self, tags):
-        data = self.read()
-        maximum = data.get("collectMax", 0)
+    @staticmethod
+    def include_tags(data, tags):
+        maximum = data.get("collectMax", DEFAULT_COLLECTION_LIMIT)
         if not maximum:
-            return
+            return False
         titles = {tag["title"].casefold() for group in data["groups"] for tag in group["children"]}
-        novel = [tag for tag in tags if tag.casefold() not in titles]
-        if not novel:
-            return
         collected = next((group for group in data["groups"] if group.get("collected")), None)
+        available = maximum - (len(collected["children"]) if collected else 0)
+        if available <= 0:
+            return False
+        novel = []
+        for tag in tags:
+            if tag.casefold() not in titles:
+                titles.add(tag.casefold())
+                novel.append({"title": tag})
+                if len(novel) == available:
+                    break
+        if not novel:
+            return False
         if collected is None:
             collected = {"uuid": str(uuid4()), "title": "已收集标签", "collected": True, "children": []}
             data["groups"].append(collected)
-        available = max(0, maximum - len(collected["children"]))
-        collected["children"].extend({"title": tag} for tag in novel[:available])
-        self._save(data)
+        collected["children"].extend(novel)
+        return True
+
+    @staticmethod
+    def include_existing(data, metadata):
+        if "collectMax" not in data:
+            data["collectMax"] = DEFAULT_COLLECTION_LIMIT
+            Catalog.include_tags(data, (tag for row in metadata.values() if not row.get("deleted")
+                                        for tag in row["tags"]))
+
+    def collect(self, tags, *, metadata=None):
+        data = self.read()
+        changed = self.include_tags(data, tags)
+        if metadata is not None and "collectMax" not in data:
+            self.include_existing(data, metadata)
+            changed = True
+        if changed:
+            self._save(data)
 
     def groups(self, groups):
         if not isinstance(groups, list) or any(not isinstance(g, dict) or not g.get("title") for g in groups):
@@ -91,7 +123,9 @@ class Catalog:
             if any(not isinstance(t, dict) or not isinstance(t.get("title"), str) for t in tags):
                 raise ValueError("标签格式无效")
             group.setdefault("uuid", str(uuid4()))
-        return self._save({**self.read(), "groups": groups})
+        data = self.read()
+        data.setdefault("collectMax", DEFAULT_COLLECTION_LIMIT)
+        return self._save({**data, "groups": groups})
 
     def define_field(self, definition):
         data = self.read()
@@ -217,9 +251,11 @@ class Catalog:
             raise ValueError("字段值不符合类型或选项")
         return definition["name"]
 
-    def display_fields(self, values):
+    def display_fields(self, values, *, data=None):
         result = values.copy()
-        definitions = self.read()["fields"]
+        if not result:
+            return result
+        definitions = (self.read() if data is None else data)["fields"]
         owners = _field_owners(definitions)
         for definition in definitions:
             name = definition["name"]
