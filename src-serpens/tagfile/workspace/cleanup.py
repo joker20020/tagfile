@@ -8,6 +8,7 @@ from time import time_ns
 from uuid import uuid4
 
 from ..catalog.compat import Sidecar
+from . import cleanup_rules
 from .index_rules import SYSTEM_DIRS
 from .mount import is_utf8_path
 
@@ -15,7 +16,7 @@ from .mount import is_utf8_path
 BATCH_LIMIT = 200
 DAY = 86_400_000_000_000
 BLOCKED = {name.casefold() for name in SYSTEM_DIRS} | {
-    ".tagfile", ".ts", ".git", ".svn", ".hg", "program files", "program files (x86)",
+    ".tagfile", ".ts", ".git", ".svn", ".hg", ".ssh", ".gnupg", ".aws", "program files", "program files (x86)",
     "programdata", "boot", "efi", "msocache", "$windows.~bt", "windows.old",
 }
 INTERVALS = (1, 24, 168)
@@ -90,7 +91,17 @@ def validate(store, plan, *, saving=True):
             or not isinstance(plan.get("rules"), list) or len(plan["rules"]) > 32):
         raise ValueError("清理计划无效")
     rules = []
+    ids = set()
     for rule in plan["rules"]:
+        if isinstance(rule, dict) and ("targets" in rule or "id" in rule):
+            checked = cleanup_rules.validate_stored(rule)
+            if checked["id"] in ids:
+                raise ValueError("重复的规则 ID")
+            ids.add(checked["id"])
+            if saving:
+                expand(store, checked)
+            rules.append(checked)
+            continue
         if (not isinstance(rule, dict) or not isinstance(rule.get("name"), str)
                 or not 1 <= len(rule["name"].strip()) <= 80 or not is_utf8_path(rule["name"])
                 or not isinstance(rule.get("patterns"), list) or not 1 <= len(rule["patterns"]) <= 32
@@ -117,7 +128,125 @@ def validate(store, plan, *, saving=True):
     return {"mode": plan["mode"], "hours": plan["hours"], "rules": rules}
 
 
+def _glob(parts, pattern):
+    if "/" not in pattern:
+        return fnmatchcase(parts[-1], pattern.casefold())
+    positions = {0}
+    for token in pattern.casefold().split("/"):
+        if token == "**":
+            positions = range(min(positions), len(parts) + 1)
+        else:
+            positions = {i + 1 for i in positions if i < len(parts) and fnmatchcase(parts[i], token)}
+        if not positions:
+            return False
+    return len(parts) in positions
+
+
+def _relative(store, path):
+    name = path.relative_to(store.root).as_posix()
+    return "" if name == "." else name
+
+
+def _specs(store, rule):
+    if not cleanup_rules.applies(rule):
+        return
+    for target in rule["targets"]:
+        if not cleanup_rules.applies(target):
+            continue
+        for pattern in target["paths"]:
+            spec = cleanup_rules.components(store.root, pattern)
+            if spec is None:
+                continue
+            literal, segments = spec
+            parts = [*literal, *segments]
+            if not literal and segments and store.root.parent == store.root and any(c in segments[0] for c in "*?["):
+                # Skip project discovery at drive level, keeping the other preset paths usable.
+                if rule["id"] in cleanup_rules.builtins():
+                    continue
+                raise ValueError("请在盘符下指定清理范围")
+            _parts(store, "/".join(parts))
+            if any(part.casefold() in {"system32", "winsxs", "installer"} for part in parts):
+                raise ValueError("系统目录受保护")
+            yield target, literal, segments
+
+
+def expand(store, rule, *, maximum=128):
+    """Expand globs one directory at a time, never walking outside the registered root."""
+    if "targets" not in rule:
+        return [rule]
+    result = []
+    seen = set()
+    home = Path.home()
+    personal = {home, home.parent, home / "Desktop", home / "Documents", home / "Downloads"}
+    for target, literal, segments in _specs(store, rule):
+        try:
+            # A drive root is allowed as an intermediate, never as a cleanup target.
+            base = _scope(store, "/".join(literal)) if literal else store.root
+        except (ValueError, OSError):
+            continue
+        paths = [base]
+        for segment in segments:
+            children = []
+            for parent in paths:
+                try:
+                    if not _safe_dir(store, parent):
+                        continue
+                    if not any(c in segment for c in "*?["):
+                        child = parent / segment
+                        if _safe_dir(store, child):
+                            children.append(child)
+                    else:
+                        with os.scandir(parent) as files:
+                            for item in files:
+                                if (is_utf8_path(item.name) and fnmatchcase(item.name.casefold(), segment.casefold())
+                                        and item.is_dir(follow_symlinks=False) and _safe_dir(store, Path(item.path))):
+                                    children.append(Path(item.path))
+                                    if len(children) > maximum:
+                                        raise ValueError("目标目录过多，请缩小匹配范围")
+                except OSError:
+                    continue
+            paths = children
+        for path in paths:
+            relative = _relative(store, path)
+            try:
+                _scope(store, relative)
+            except (OSError, ValueError):
+                continue
+            if not rule["report"] and path in personal and (
+                    not target["include"] or any(item in {"*", "**", "**/*"} for item in target["include"])):
+                raise ValueError("请指定更具体的个人目录或文件匹配条件")
+            key = (path, tuple(target["include"]), tuple(target["exclude"]))
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append({**rule, "directory": relative, "patterns": ["*"], "include": target["include"],
+                           "exclude": target["exclude"]})
+            if len(result) > maximum:
+                raise ValueError("目标目录过多，请缩小匹配范围")
+    return result
+
+
+def _sensitive(path):
+    name = path.name.casefold()
+    parts = {part.casefold() for part in path.parts}
+    return (name.startswith(("cookies", "login data", "history", "web data", "places.sqlite", "key4.db",
+                             "logins.json", "bookmarks", "sessionstore", "favicons"))
+            or name in {"local state", "preferences", "secure preferences", "wallet.dat"}
+            or path.suffix.casefold() in {".gguf", ".safetensors", ".vhd", ".vhdx", ".qcow2", ".vmdk", ".vdi"}
+            or bool(parts & {".ollama", ".lmstudio", "huggingface", "wechat files", "filerecv",
+                             "local storage", "session storage", "indexeddb", "sessions", "passwords"}))
+
+
+def _allowed(path, rule, root, *, folder=False):
+    parts = tuple(p.casefold() for p in path.relative_to(root).parts)
+    if any(_glob(parts, item) for item in rule.get("exclude", ())):
+        return False
+    return folder or not rule.get("include") or any(_glob(parts, item) for item in rule["include"])
+
+
 def _candidate(store, path, rule, now):
+    if _sensitive(path):
+        return None
     if (not is_utf8_path(path.name) or path.suffix.casefold() == ".taglink"
             or path.name.casefold() in BLOCKED or path.name.startswith(".tagfile-")
             or not any(fnmatchcase(path.name.casefold(), pattern.casefold()) for pattern in rule["patterns"])):
@@ -139,20 +268,32 @@ def _managed(row):
     return row["tags"] or row["fields"] or row["description"] or row["kind"] != "entry"
 
 
-def scan(store, plan, progress):
+def scan(store, plan, progress, *, reports=None):
     now = time_ns()
     snapshot = store.listing_snapshot(refresh=True)
     matches = {}
     visited = skipped = 0
-    # A recoverable rule takes precedence when two rules overlap.
-    for rule in sorted(plan["rules"], key=lambda item: item["permanent"]):
-        if not rule["enabled"]:
-            continue
+    reported = set()
+    # Never offer a report-only file for deletion, even under a second, broader rule.
+    original = sorted(plan["rules"], key=lambda rule: (not rule.get("report", False), rule["permanent"]))
+    scopes = [scope for rule in original if rule["enabled"] for scope in expand(store, rule)]
+    report_rows = {}
+    for rule in scopes:
         try:
-            pending = [_scope(store, rule["directory"])]
+            base = _scope(store, rule["directory"])
+            pending = [base]
         except (ValueError, OSError):
             skipped += 1
             continue
+        report = None
+        if rule.get("report"):
+            key = (rule["id"], rule["directory"])
+            if key not in report_rows:
+                report_rows[key] = {"id": rule["id"], "name": rule["name"], "directory": rule["directory"],
+                                    "count": 0, "bytes": 0, "risk": rule["risk"]}
+                if reports is not None:
+                    reports.append(report_rows[key])
+            report = report_rows[key]
         while pending:
             store._internal
             folder = pending.pop()
@@ -170,8 +311,19 @@ def scan(store, plan, progress):
                         path = folder / file.name
                         try:
                             if file.is_dir(follow_symlinks=False):
-                                if rule["recursive"] and _safe_dir(store, path):
+                                if rule["recursive"] and _allowed(path, rule, base, folder=True) and _safe_dir(store, path):
                                     pending.append(path)
+                                continue
+                            if path in reported or not _allowed(path, rule, base):
+                                continue
+                            if report is not None:
+                                info = path.lstat()
+                                if (S_ISREG(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400
+                                        and info.st_size >= rule["minMiB"] * 1024 * 1024
+                                        and info.st_mtime_ns <= now - rule["days"] * DAY):
+                                    reported.add(path)
+                                    report["count"] += 1
+                                    report["bytes"] += info.st_size
                                 continue
                             identity = _candidate(store, path, rule, now)
                             if not identity:
@@ -199,6 +351,9 @@ def apply(store, items, progress):
         progress(index, len(items))
         store._internal
         rule = item["rule"]
+        if rule.get("report") or rule.get("risk", "L1") != "L1":
+            result["skipped"] += 1
+            continue
         relative = item["path"]
         expected = item["identity"]
 

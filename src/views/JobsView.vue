@@ -22,6 +22,7 @@ import {
 } from '@lucide/vue'
 import { workspaceCommand } from '../services/workspace'
 import { fileSize } from '@/lib/fileColumns'
+import { ruleText, type CleanupReport } from '@/lib/cleanup'
 import { notify } from '../services/notify'
 
 interface Job {
@@ -32,7 +33,16 @@ interface Job {
   total: number
   created: number
   error?: string
-  result?: { skippedNames?: number; matched?: number; bytes?: number; deleted?: number; recycled?: number; deletedBytes?: number; skipped?: number }
+  result?: {
+    skippedNames?: number
+    matched?: number
+    bytes?: number
+    deleted?: number
+    recycled?: number
+    deletedBytes?: number
+    skipped?: number
+    reports?: CleanupReport[]
+  }
 }
 const props = defineProps<{ workspaceId: string }>()
 const emit = defineEmits<{ changed: []; completed: [kind: string] }>()
@@ -308,7 +318,17 @@ onUnmounted(() => {
             <p v-if="row.kind === 'scan' && row.result?.skippedNames" class="text-muted-foreground text-xs">
               {{ tr('indexSkippedNames', { count: row.result.skippedNames.toLocaleString(locale) }) }}
             </p>
-            <p v-if="row.kind === 'cleanup.scan' && row.result" class="text-muted-foreground text-xs">
+            <details v-if="row.result?.reports?.length" class="text-muted-foreground text-xs">
+              <summary class="cursor-pointer">{{ tr('crReport') }} · {{ tr('cleanMatches', {
+                count: row.result.reports.reduce((sum, r) => sum + r.count, 0),
+                size: fileSize(row.result.reports.reduce((sum, r) => sum + r.bytes, 0), locale),
+              }) }}</summary>
+              <p v-for="r in row.result.reports" :key="r.id + r.directory" class="break-all">
+                {{ ruleText(r) }} · {{ r.directory || tr('workspaceRoot') }} ·
+                {{ tr('cleanMatches', { count: r.count, size: fileSize(r.bytes, locale) }) }}
+              </p>
+            </details>
+            <p v-if="row.kind === 'cleanup.scan' && row.result && (row.result.matched || !row.result.reports?.length)" class="text-muted-foreground text-xs">
               {{ tr('cleanMatches', { count: row.result.matched, size: fileSize(row.result.bytes, locale) }) }}
             </p>
             <p v-if="row.kind === 'cleanup' && row.result" class="text-muted-foreground text-xs">

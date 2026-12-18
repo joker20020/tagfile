@@ -5,7 +5,7 @@ from threading import RLock, Timer
 from time import time
 from uuid import UUID, uuid4
 
-from .workspace import cleanup
+from .workspace import cleanup, cleanup_rules
 from .workspace.records import read_json, write_json
 
 
@@ -117,9 +117,11 @@ class CleanupService:
                 if items is not None:
                     return cleanup.apply(store, items, progress)
                 checked = cleanup.validate(store, plan, saving=False)
-                found, skipped = cleanup.scan(store, checked, progress)
+                reports = []
+                found, skipped = cleanup.scan(store, checked, progress, reports=reports)
                 result = {"matched": len(found), "bytes": sum(item["identity"][2] for item in found),
-                          "scanSkipped": skipped, "limited": len(found) == cleanup.BATCH_LIMIT}
+                          "scanSkipped": skipped, "limited": len(found) == cleanup.BATCH_LIMIT,
+                          "reports": reports}
                 progress(len(found), len(found))
                 if scheduled and checked["mode"] == "clean":
                     return {**result, **cleanup.apply(store, found, progress)}
@@ -183,6 +185,35 @@ class CleanupService:
 
 def register_cleanup(command, registry, jobs):
     service = CleanupService(registry, jobs)
+
+    @command("workspace.cleanupRules", "workspace:read", workspaceId=str, action=str, values=dict)
+    def rule_library(*, scope, workspaceId, action, values, context):
+        context.check_cancelled()
+        store = registry.store(workspaceId)
+        try:
+            if action == "export":
+                return {"text": cleanup_rules.export(values["rules"])}
+            if action == "library":
+                rules = [rule for rule in cleanup_rules.builtins().values() if cleanup_rules.applies(rule)]
+            elif action == "validate":
+                rules = cleanup_rules.parse(values["text"])
+            else:
+                raise ValueError("Unknown rule operation")
+            result = []
+            for rule in rules:
+                context.check_cancelled()
+                try:
+                    directories = list(dict.fromkeys(item["directory"] for item in cleanup.expand(store, rule)))
+                except ValueError as error:
+                    if action != "library":
+                        raise ValueError(f"{rule['id']} · {error}") from error
+                    result.append({"rule": rule, "directories": [], "supported": True, "error": str(error)})
+                    continue
+                supported = cleanup_rules.applies(rule) and any(cleanup_rules.applies(t) for t in rule["targets"])
+                result.append({"rule": rule, "directories": directories, "supported": supported})
+            return {"entries": result}
+        except (KeyError, ValueError, TypeError) as error:
+            return {"error": str(error)[:400]}
 
     @command("workspace.cleanup", "workspace:edit", workspaceId=str, action=str, values=dict)
     def cleanup_action(*, scope, workspaceId, action, values, context):
