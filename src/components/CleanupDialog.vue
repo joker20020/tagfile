@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { invoke } from '@serpens-app/api/core'
 import { CalendarClock, ChevronDown, FolderOpen, Plus, ScanSearch, X } from '@lucide/vue'
 import { locale, t as tr } from '@/i18n'
@@ -59,17 +59,27 @@ const plan = ref<Plan>()
 const tab = ref('rules')
 const expanded = ref(-1)
 const editing = ref(-1)
+const rulesPanel = ref<HTMLElement>()
+const libraryOpened = ref(false)
+function changeTab(value: string | number) {
+  if (value === 'library') libraryOpened.value = true
+  if (value === 'rules' || value === 'preview') editing.value = -1
+}
+function revealRule(index: number) {
+  expanded.value = index
+  nextTick(() => rulesPanel.value?.querySelectorAll('section')[index]?.scrollIntoView({ block: 'nearest' }))
+}
 function addRules(rules: Rule[], index: number) {
   if (!plan.value || locked.value) return
   const start = index < 0 ? plan.value.rules.length : index
   plan.value.rules.splice(start, index < 0 ? 0 : 1, ...rules)
-  expanded.value = start
   editing.value = -1
   tab.value = 'rules'
+  revealRule(start)
 }
 function editRule(index: number) {
   editing.value = index
-  tab.value = 'library'
+  tab.value = 'yaml'
 }
 const busy = ref(false)
 const selected = ref<number[]>([])
@@ -106,7 +116,7 @@ function add(type: typeof types[number]) {
     patterns: temp ? ['*'] : log ? ['*.log', '*.log.*'] : download ? ['*.part', '*.crdownload', '*.download']
       : type === 'cleanCustom' ? [''] : ['*.tmp', '*.temp'],
   })
-  expanded.value = plan.value.rules.length - 1
+  revealRule(plan.value.rules.length - 1)
 }
 
 async function pick(rule: Rule) {
@@ -182,123 +192,130 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <Modal :model-value="true" :title="tr('cleanTitle')" width="min(94vw, 760px)"
+  <Modal :model-value="true" :title="tr('cleanTitle')" width="min(94vw, 860px)" height="min(88vh, 720px)"
     @update:model-value="value => { if (!value && !busy) emit('close') }">
-    <Skeleton v-if="!plan || !state" class="h-44" />
-    <div v-else class="grid min-w-0 gap-3 cleanup-dialog">
-      <div class="text-xs text-muted-foreground truncate" :title="path">{{ path }}</div>
-      <Tabs v-model="tab" @update:model-value="value => { if (value !== 'library') editing = -1 }">
-        <TabsList class="w-full">
+    <Skeleton v-if="!plan || !state" class="h-full" />
+    <div v-else class="flex flex-col min-h-0 min-w-0 gap-3 cleanup-dialog">
+      <div class="shrink-0 text-xs text-muted-foreground truncate" :title="path">{{ path }}</div>
+      <Tabs v-model="tab" class="min-h-0 flex-1 gap-3" @update:model-value="changeTab">
+        <TabsList class="w-full shrink-0 max-sm:h-auto max-sm:grid max-sm:grid-cols-2">
           <TabsTrigger value="rules">{{ tr('cleanPlan') }}</TabsTrigger>
           <TabsTrigger value="library" class="cr-library">{{ tr('crLibrary') }}</TabsTrigger>
+          <TabsTrigger value="yaml" class="cr-editor">{{ tr('crYaml') }}</TabsTrigger>
           <TabsTrigger value="preview">{{ tr('cleanPreview') }} {{ state.items.length || '' }}</TabsTrigger>
         </TabsList>
-        <TabsContent value="library" class="min-w-0">
-          <CleanupLibrary v-if="tab === 'library'" :workspace-id="workspaceId" :rules="plan.rules" :edit="editing"
+        <TabsContent value="library" force-mount class="min-h-0 min-w-0 data-[state=inactive]:hidden">
+          <CleanupLibrary v-if="libraryOpened" :workspace-id="workspaceId" :rules="plan.rules" :edit="-1"
             :locked="locked" @add="addRules" />
         </TabsContent>
-        <TabsContent value="rules" class="grid gap-3 min-w-0">
-          <div class="grid gap-2 rounded-lg bg-muted/50 p-3">
-            <div class="flex items-center gap-2 flex-wrap">
-              <CalendarClock class="size-4 text-primary" />
-              <Choice v-model="plan.mode" class="flex-1" :aria-label="tr('cleanSchedule')" :disabled="locked">
-                <SelectItem value="off">{{ tr('cleanOff') }}</SelectItem>
-                <SelectItem value="scan">{{ tr('cleanScanOnly') }}</SelectItem>
-                <SelectItem value="clean">{{ tr('cleanAuto') }}</SelectItem>
-              </Choice>
-              <Choice v-if="plan.mode !== 'off'" :model-value="String(plan.hours)" :disabled="locked"
-                class="flex-1" :aria-label="tr('cleanFrequency')" @update:model-value="value => plan!.hours = Number(value)">
-                <SelectItem v-for="hours in [1, 24, 168]" :key="hours" :value="String(hours)">
-                  {{ tr('cleanHours', { count: hours }) }}
-                </SelectItem>
-              </Choice>
-            </div>
-            <p class="text-xs text-muted-foreground leading-relaxed">{{ tr('cleanHelp', { limit: state.limit }) }}</p>
-            <p v-if="state.next && !dirty" class="text-xs">{{ tr('cleanNext', { time: date(state.next * 1000) }) }}</p>
-          </div>
-          <div class="flex flex-wrap gap-1.5">
-            <template v-for="type in types" :key="type">
-              <Button v-if="type !== 'cleanUserTemp' || state.locations.temp !== undefined" :data-template="type"
-                type="button" variant="outline" size="sm" :disabled="locked || plan.rules.length >= 32" @click="add(type)">
-                <Plus />{{ tr(type) }}
-              </Button>
-            </template>
-          </div>
-          <p v-if="!plan.rules.length" class="text-sm py-3 text-muted-foreground">{{ tr('cleanEmpty') }}</p>
-          <section v-for="(rule, i) in plan.rules" :key="i" class="grid gap-2 min-w-0 rounded-lg border p-3">
-            <div class="flex gap-2 items-center min-w-0">
-              <CheckField v-model="rule.enabled" :disabled="locked"><span class="sr-only">{{ tr('cleanEnable') }}</span></CheckField>
-              <Button type="button" variant="ghost" size="sm" class="flex-1 min-w-0 justify-start"
-                :aria-expanded="expanded === i" @click="expanded = expanded === i ? -1 : i">
-                <ChevronDown :class="{ 'rotate-180': expanded === i }" />
-                <span class="truncate">{{ ruleText(rule) || tr('cleanCustom') }}</span>
-              </Button>
-              <span class="text-xs" :class="rule.permanent ? 'text-destructive' : 'text-muted-foreground'">
-                {{ rule.report ? tr('crReport') : rule.permanent ? tr('deletePermanently') : tr('moveToTrash') }}
-              </span>
-              <Button type="button" variant="ghost" size="icon-sm" :aria-label="tr('remove') + ' ' + rule.name"
-                :disabled="locked" @click="plan.rules.splice(i, 1); expanded = -1"><X /></Button>
-            </div>
-            <div v-if="expanded === i" class="grid gap-3 min-w-0">
-              <div v-if="rule.targets" class="grid gap-2 text-xs min-w-0">
-                <div class="flex gap-2 items-center justify-between">
-                  <strong class="break-all">{{ rule.risk }} · {{ rule.id }}</strong>
-                  <Button size="xs" variant="outline" class="cr-edit" :disabled="locked" @click="editRule(i)">{{ tr('crEdit') }}</Button>
-                </div>
-                <span v-if="rule.description">{{ ruleText(rule, true) }}</span>
-                <code v-for="target in rule.targets" :key="target.paths.join()" class="text-muted-foreground break-all">
-                  {{ target.paths.join(' · ') }}
-                  <span v-if="target.include.length"> + {{ target.include.join(', ') }}</span>
-                  <span v-if="target.exclude.length"> − {{ target.exclude.join(', ') }}</span>
-                </code>
-              </div>
-              <template v-else>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label class="grid gap-1 text-xs">{{ tr('name') }}
-                  <Input v-model="rule.name" :disabled="locked" maxlength="80" />
-                </label>
-                <label class="grid gap-1 text-xs">{{ tr('cleanPatterns') }}
-                  <Input :model-value="rule.patterns?.join(',')" :disabled="locked" placeholder="*.tmp,*.temp"
-                    @update:model-value="value => rule.patterns = String(value).split(/[,，]/)" />
-                </label>
-              </div>
-              <div class="flex items-center gap-2 min-w-0">
-                <Button type="button" variant="outline" size="sm" class="clean-pick" :disabled="locked" @click="pick(rule)">
-                  <FolderOpen />{{ tr('chooseDirectory') }}
-                </Button>
-                <span class="truncate text-xs flex-1" :title="rule.directory">
-                  {{ rule.directory || (state.locations.drive ? tr('cleanPickRequired') : tr('workspaceRoot')) }}
-                </span>
-                <Button v-if="rule.directory && !state.locations.drive" type="button" size="xs" variant="ghost"
-                  :disabled="locked" @click="rule.directory = ''">{{ tr('reset') }}</Button>
-              </div>
-              </template>
-              <div class="grid grid-cols-2 gap-3">
-                <label class="text-xs grid gap-1">{{ tr('cleanDays') }}
-                  <Input type="number" :min="rule.report ? 0 : 1" max="36500" :model-value="rule.days" :disabled="locked"
-                    @update:model-value="value => rule.days = Number(value)" />
-                </label>
-                <label class="text-xs grid gap-1">{{ tr('cleanSize') }}
-                  <Input type="number" min="0" max="10000000" :model-value="rule.minMiB" :disabled="locked"
-                    @update:model-value="value => rule.minMiB = Number(value)" />
-                </label>
-              </div>
-              <div class="flex flex-wrap gap-4">
-                <CheckField v-model="rule.recursive" :disabled="locked">{{ tr('folderRecursive') }}</CheckField>
-                <CheckField v-if="!rule.report" v-model="rule.permanent" class="text-destructive clean-permanent" :disabled="locked">
-                  {{ tr('deletePermanently') }}
-                </CheckField>
-              </div>
-              <p v-if="rule.permanent" role="alert" class="text-xs text-destructive">{{ tr('cleanPermanentNote') }}</p>
-            </div>
-            <span v-else class="text-xs truncate text-muted-foreground">
-              {{ rule.id || rule.directory || tr('workspaceRoot') }} · {{ rule.patterns?.join(', ') || rule.risk }} · {{ tr('cleanAge', { count: rule.days }) }}
-            </span>
-          </section>
-          <p class="text-xs text-muted-foreground leading-relaxed">{{ tr('cleanProtection') }}</p>
-          <p v-if="invalid" role="alert" class="text-xs text-destructive">{{ tr('cleanInvalid') }}</p>
+        <TabsContent value="yaml" force-mount class="min-h-0 min-w-0 data-[state=inactive]:hidden">
+          <CleanupLibrary yaml :key="editing" :workspace-id="workspaceId" :rules="plan.rules" :edit="editing"
+            :locked="locked" @add="addRules" />
         </TabsContent>
-        <TabsContent value="preview" class="grid gap-3 min-w-0">
+        <TabsContent value="rules" class="min-h-0 min-w-0 overflow-y-auto">
+          <div ref="rulesPanel" class="grid gap-3 min-w-0 pr-1">
+            <div class="grid gap-2 rounded-lg bg-muted/50 p-3">
+              <div class="flex items-center gap-2 flex-wrap">
+                <CalendarClock class="size-4 text-primary" />
+                <Choice v-model="plan.mode" class="flex-1" :aria-label="tr('cleanSchedule')" :disabled="locked">
+                  <SelectItem value="off">{{ tr('cleanOff') }}</SelectItem>
+                  <SelectItem value="scan">{{ tr('cleanScanOnly') }}</SelectItem>
+                  <SelectItem value="clean">{{ tr('cleanAuto') }}</SelectItem>
+                </Choice>
+                <Choice v-if="plan.mode !== 'off'" :model-value="String(plan.hours)" :disabled="locked"
+                  class="flex-1" :aria-label="tr('cleanFrequency')" @update:model-value="value => plan!.hours = Number(value)">
+                  <SelectItem v-for="hours in [1, 24, 168]" :key="hours" :value="String(hours)">
+                    {{ tr('cleanHours', { count: hours }) }}
+                  </SelectItem>
+                </Choice>
+              </div>
+              <p class="text-xs text-muted-foreground leading-relaxed">{{ tr('cleanHelp', { limit: state.limit }) }}</p>
+              <p v-if="state.next && !dirty" class="text-xs">{{ tr('cleanNext', { time: date(state.next * 1000) }) }}</p>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <template v-for="type in types" :key="type">
+                <Button v-if="type !== 'cleanUserTemp' || state.locations.temp !== undefined" :data-template="type"
+                  type="button" variant="outline" size="sm" :disabled="locked || plan.rules.length >= 32" @click="add(type)">
+                  <Plus />{{ tr(type) }}
+                </Button>
+              </template>
+            </div>
+            <p v-if="!plan.rules.length" class="text-sm py-3 text-muted-foreground">{{ tr('cleanEmpty') }}</p>
+            <section v-for="(rule, i) in plan.rules" :key="i" class="grid gap-2 min-w-0 rounded-lg border p-3">
+              <div class="flex gap-2 items-center min-w-0">
+                <CheckField v-model="rule.enabled" :disabled="locked"><span class="sr-only">{{ tr('cleanEnable') }}</span></CheckField>
+                <Button type="button" variant="ghost" size="sm" class="flex-1 min-w-0 justify-start"
+                  :aria-expanded="expanded === i" @click="expanded = expanded === i ? -1 : i">
+                  <ChevronDown :class="{ 'rotate-180': expanded === i }" />
+                  <span class="truncate">{{ ruleText(rule) || tr('cleanCustom') }}</span>
+                </Button>
+                <span class="text-xs" :class="rule.permanent ? 'text-destructive' : 'text-muted-foreground'">
+                  {{ rule.report ? tr('crReport') : rule.permanent ? tr('deletePermanently') : tr('moveToTrash') }}
+                </span>
+                <Button type="button" variant="ghost" size="icon-sm" :aria-label="tr('remove') + ' ' + rule.name"
+                  :disabled="locked" @click="plan.rules.splice(i, 1); expanded = -1"><X /></Button>
+              </div>
+              <div v-if="expanded === i" class="grid gap-3 min-w-0">
+                <div v-if="rule.targets" class="grid gap-2 text-xs min-w-0">
+                  <div class="flex gap-2 items-center justify-between">
+                    <strong class="break-all">{{ rule.risk }} · {{ rule.id }}</strong>
+                    <Button size="xs" variant="outline" class="cr-edit" :disabled="locked" @click="editRule(i)">{{ tr('crEdit') }}</Button>
+                  </div>
+                  <span v-if="rule.description">{{ ruleText(rule, true) }}</span>
+                  <code v-for="target in rule.targets" :key="target.paths.join()" class="text-muted-foreground break-all">
+                    {{ target.paths.join(' · ') }}
+                    <span v-if="target.include.length"> + {{ target.include.join(', ') }}</span>
+                    <span v-if="target.exclude.length"> − {{ target.exclude.join(', ') }}</span>
+                  </code>
+                </div>
+                <template v-else>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label class="grid gap-1 text-xs">{{ tr('name') }}
+                    <Input v-model="rule.name" :disabled="locked" maxlength="80" />
+                  </label>
+                  <label class="grid gap-1 text-xs">{{ tr('cleanPatterns') }}
+                    <Input :model-value="rule.patterns?.join(',')" :disabled="locked" placeholder="*.tmp,*.temp"
+                      @update:model-value="value => rule.patterns = String(value).split(/[,，]/)" />
+                  </label>
+                </div>
+                <div class="flex items-center gap-2 min-w-0">
+                  <Button type="button" variant="outline" size="sm" class="clean-pick" :disabled="locked" @click="pick(rule)">
+                    <FolderOpen />{{ tr('chooseDirectory') }}
+                  </Button>
+                  <span class="truncate text-xs flex-1" :title="rule.directory">
+                    {{ rule.directory || (state.locations.drive ? tr('cleanPickRequired') : tr('workspaceRoot')) }}
+                  </span>
+                  <Button v-if="rule.directory && !state.locations.drive" type="button" size="xs" variant="ghost"
+                    :disabled="locked" @click="rule.directory = ''">{{ tr('reset') }}</Button>
+                </div>
+                </template>
+                <div class="grid grid-cols-2 gap-3">
+                  <label class="text-xs grid gap-1">{{ tr('cleanDays') }}
+                    <Input type="number" :min="rule.report ? 0 : 1" max="36500" :model-value="rule.days" :disabled="locked"
+                      @update:model-value="value => rule.days = Number(value)" />
+                  </label>
+                  <label class="text-xs grid gap-1">{{ tr('cleanSize') }}
+                    <Input type="number" min="0" max="10000000" :model-value="rule.minMiB" :disabled="locked"
+                      @update:model-value="value => rule.minMiB = Number(value)" />
+                  </label>
+                </div>
+                <div class="flex flex-wrap gap-4">
+                  <CheckField v-model="rule.recursive" :disabled="locked">{{ tr('folderRecursive') }}</CheckField>
+                  <CheckField v-if="!rule.report" v-model="rule.permanent" class="text-destructive clean-permanent" :disabled="locked">
+                    {{ tr('deletePermanently') }}
+                  </CheckField>
+                </div>
+                <p v-if="rule.permanent" role="alert" class="text-xs text-destructive">{{ tr('cleanPermanentNote') }}</p>
+              </div>
+              <span v-else class="text-xs truncate text-muted-foreground">
+                {{ rule.id || rule.directory || tr('workspaceRoot') }} · {{ rule.patterns?.join(', ') || rule.risk }} · {{ tr('cleanAge', { count: rule.days }) }}
+              </span>
+            </section>
+            <p class="text-xs text-muted-foreground leading-relaxed">{{ tr('cleanProtection') }}</p>
+            <p v-if="invalid" role="alert" class="text-xs text-destructive">{{ tr('cleanInvalid') }}</p>
+          </div>
+        </TabsContent>
+        <TabsContent value="preview" class="grid content-start gap-3 min-h-0 min-w-0 overflow-y-auto pr-1">
           <p v-if="active" role="status" class="text-sm">{{ tr('running') }} · {{ state.job?.completed }}</p>
           <p v-else-if="state.job?.error" class="text-destructive text-sm">{{ state.job.error }}</p>
           <p v-else-if="state.job?.status === 'cancelled'" class="text-sm">{{ tr('canceled') }}</p>
@@ -326,7 +343,7 @@ onUnmounted(() => {
               @change="value => selected = value ? state!.items.map((_, i) => i) : []">
               {{ tr('cleanSelect', { count: selected.length, size: bytes(chosen) }) }}
             </CheckField>
-            <ul class="divide-y border rounded-lg max-h-[40vh] overflow-auto min-w-0">
+            <ul class="divide-y border rounded-lg min-w-0">
               <li v-for="(item, i) in state.items" :key="item.path" class="flex items-center gap-3 px-3 py-2">
                 <CheckField class="flex-1 min-w-0 clean-item" :model-value="selected.includes(i)"
                   @change="value => selected = value ? [...selected, i] : selected.filter(index => index !== i)">
@@ -344,7 +361,7 @@ onUnmounted(() => {
           </template>
         </TabsContent>
       </Tabs>
-      <div v-if="tab !== 'library'" class="flex justify-end flex-wrap gap-2 border-t pt-3">
+      <div v-if="tab === 'rules' || tab === 'preview'" class="flex shrink-0 justify-end flex-wrap gap-2 border-t pt-3">
         <Button v-if="active" size="sm" variant="outline" :disabled="busy" @click="request('cancel')">{{ tr('cancel') }}</Button>
         <template v-else>
           <Button size="sm" variant="outline" class="clean-scan" :disabled="busy || dirty || !enabled" @click="request('scan')">

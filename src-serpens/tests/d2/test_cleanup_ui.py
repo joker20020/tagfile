@@ -64,6 +64,11 @@ def test_cleanup_preview_and_explicit_permanent_confirmation(mode, tmp_path, win
 @pytest.mark.parametrize("mode", ["brownfield", "isolation"])
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
 def test_preset_and_yaml_report_preview(mode, tmp_path, windows_host):
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    from serpens.host.win32 import api, user, window_dpi
+
     profile, root = tmp_path / "profile", tmp_path / "space"
     (root / "logs").mkdir(parents=True)
     log = root / "logs/example.log"
@@ -74,7 +79,7 @@ def test_preset_and_yaml_report_preview(mode, tmp_path, windows_host):
     disk = root / "VMs/disk.vhdx"
     disk.write_bytes(b"disk")
     WorkspaceRegistry(profile).open(root)
-    with windows_host(create_app(device_dir=profile), visible=False) as host:
+    with windows_host(create_app(device_dir=profile), visible=True) as host:
         window = host.windows["main"]
 
         def wait(expression):
@@ -85,17 +90,45 @@ def test_preset_and_yaml_report_preview(mode, tmp_path, windows_host):
             wait(f"!!{button} && !{button}.disabled")
             window.evaluate(f"{button}.click(); null")
 
-        def library():
-            wait("!!document.querySelector('.cr-library')")
-            window.evaluate("document.querySelector('.cr-library').dispatchEvent(new MouseEvent('mousedown',{bubbles:true})); null")
+        def tab(selector):
+            button = f"document.querySelector({json.dumps(selector)})"
+            wait(f"!!{button}")
+            window.evaluate(f"{button}.dispatchEvent(new MouseEvent('mousedown',{{bubbles:true}})); null")
+            wait(f"{button}.ariaSelected === 'true'")
+            assert window.evaluate("""[...document.querySelectorAll('.cleanup-dialog [role=tabpanel]')]
+                                      .filter(el => el.offsetHeight > 0).length === 1""")
 
+        def layout():
+            return window.evaluate("""['[data-slot=dialog-content]', '.cr-library', '.cr-editor'].map(s => {
+              const {x,y,width,height} = document.querySelector(s).getBoundingClientRect();
+              return [x,y,width,height].map(Math.round)
+            })""")
+
+        def resize(width, height):
+            scale = window_dpi(window.hwnd) / 96
+            position = api(user, "SetWindowPos", w.BOOL, w.HWND, w.HWND, c.c_int, c.c_int, c.c_int, c.c_int, w.UINT)
+            assert position(window.hwnd, None, 0, 0, round(width * scale), round(height * scale), 0x0006)
+            wait(f"Math.abs(innerWidth - {width}) < 24")
+
+        resize(1060, 780)
         click('[data-view="workspaces"]')
         click(".workspace-cleanup")
-        library()
+        tab(".cr-library")
         click('[data-clean-id="system.logs"] button')
         wait("!!document.querySelector('.clean-permanent')")
-        library()
-        click(".cr-editor")
+        tab(".cr-library")
+        # Measure tab changes at the final scale, independently of the initial opening zoom.
+        window.evaluate("document.querySelector('[data-slot=dialog-content]').getAnimations().forEach(a => a.finish()); null")
+        window.evaluate("""const search = document.querySelector('.cr-panel input:not([type=file])');
+          search.value = '.'; search.dispatchEvent(new Event('input',{bubbles:true}));
+          document.querySelector('.cr-scroll').scrollTop = 80; null""")
+        wait("document.querySelector('.cr-scroll').scrollTop === 80")
+        original = layout()
+        tab(".cr-editor")
+        assert layout() == original
+        assert window.evaluate("""document.querySelector('.cr-text').getBoundingClientRect().right <=
+                                  document.querySelector('.cr-split .cr-list').getBoundingClientRect().left"""), (
+            original, window.evaluate("getComputedStyle(document.querySelector('.cr-split')).gridTemplateColumns"))
         yaml = """- id: custom.disks
   name: Disk usage
   risk: L0
@@ -105,7 +138,22 @@ def test_preset_and_yaml_report_preview(mode, tmp_path, windows_host):
 """
         window.evaluate(f"document.querySelector('.cr-text').value = {json.dumps(yaml)};"
                         "document.querySelector('.cr-text').dispatchEvent(new Event('input',{bubbles:true})); null")
+        tab(".cr-library")
+        assert layout() == original
+        assert window.evaluate("document.querySelector('.cr-scroll').scrollTop === 80")
+        assert window.evaluate("document.querySelector('.cr-panel input:not([type=file])').value === '.'")
+        tab(".cr-editor")
+        assert window.evaluate("document.querySelector('.cr-text').value") == yaml
         click(".cr-check")
+        wait("!document.querySelector('.cr-import').disabled")
+        assert layout() == original
+        resize(640, 480)
+        assert window.evaluate("document.querySelector('.cr-text').clientHeight >= 150")
+        resize(530, 720)
+        assert window.evaluate("""document.querySelector('.cr-text').getBoundingClientRect().bottom <=
+                                  document.querySelector('.cr-split .cr-list').getBoundingClientRect().top""")
+        assert window.evaluate("""[...document.querySelectorAll('[data-slot=dialog-content], .cr-split, .cr-list')]
+                                  .every(el => el.scrollWidth <= el.clientWidth + 1)""")
         click(".cr-import")
         click(".cr-edit")
         wait("document.querySelector('.cr-text')?.value.includes('custom.disks') === true")

@@ -283,6 +283,8 @@ export default {
   cleanTitle: 'Auto cleanup',
   crAll: 'All categories', crSystem: 'System', crBrowser: 'Browsers', crDev: 'Development', crApps: 'Apps',
   crSearch: 'Search rules', crCategory: 'Rule category', crLibrary: 'Rule library', crYaml: 'YAML rules',
+  crSource: 'Rule editor', crResults: 'Validation results', crGuide: 'Paste or import YAML and validate to see matching folders.',
+  crSafe: 'Save the plan to apply changes. Permanent deletion is off by default.',
   crFile: 'Import file', crValidate: 'Validate', crEdit: 'Edit YAML',
   crImportHint: 'Use a unique ID, including when adapting a preset. Imports always disable permanent deletion. L0 and L2 only report usage and never stop services.',
   crHint: 'Expand a rule to see paths found in this workspace. Save and preview after adding rules. L0 and L2 only report usage.',

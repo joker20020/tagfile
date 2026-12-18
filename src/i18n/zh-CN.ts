@@ -277,6 +277,8 @@ export default {
   cleanTitle: '自动清理',
   crAll: '全部分类', crSystem: '系统', crBrowser: '浏览器', crDev: '开发工具', crApps: '应用',
   crSearch: '搜索规则', crCategory: '规则分类', crLibrary: '规则库', crYaml: 'YAML 规则',
+  crSource: '规则编辑器', crResults: '校验结果', crGuide: '粘贴或导入 YAML，校验后查看匹配目录。',
+  crSafe: '添加后需保存计划才会生效，永久删除默认关闭。',
   crFile: '导入文件', crValidate: '校验规则', crEdit: '编辑 YAML',
   crImportHint: '使用唯一 ID，修改内置规则时请另取 ID。导入后永久删除始终关闭。L0 和 L2 只统计占用，不会删除文件或停止服务。',
   crHint: '只查找当前工作空间内的目录，展开可查看路径。添加规则后请保存计划并预览。L0 和 L2 只统计占用。',
