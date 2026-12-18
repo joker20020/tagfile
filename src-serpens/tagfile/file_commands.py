@@ -4,7 +4,7 @@ from .preview import describe_preview, read_preview_chunk, thumbnail
 
 
 def register_files(command, *, registry, device_dir, watcher, view_lock, require_workspace,
-                   permits_workspace, synchronization, analysis):
+                   permits_workspace, synchronization, analysis, jobs):
     def attach_index(store, context):
         if not context.app:
             return
@@ -39,6 +39,18 @@ def register_files(command, *, registry, device_dir, watcher, view_lock, require
             return ()
         return [item for item in synchronization().status(workspace_id)["entries"]
                 if item["contentState"] == "notDownloaded"]
+
+    @command("workspace.rebuildIndex", "workspace:edit", workspaceId=str)
+    def rebuild_index(*, scope, workspaceId, context):
+        # Management commands can target any registered volume without activating a pane.
+        with view_lock:
+            context.check_cancelled()
+            return registry.store(workspaceId).search.queue_rebuild(jobs, virtual_entries)
+
+    @command("entries.scan", "workspace:read", workspaceId=str)
+    def scan(*, scope, workspaceId, context):
+        store = require_workspace(context, workspaceId)
+        return store.search.queue_rebuild(jobs, virtual_entries)
 
     @command("entries.list", "workspace:read", workspaceId=str, directory=str, offset=int, limit=int, query=str)
     def entries(*, scope, workspaceId, directory, offset, limit, query, context):

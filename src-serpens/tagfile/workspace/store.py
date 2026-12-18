@@ -334,7 +334,7 @@ class WorkspaceStore:
         return {
             "entries": page, "total": total, "directoryId": folder["id"] if folder else "",
             "nextOffset": offset + limit if offset + limit < total else None,
-            "indexing": self.search.indexing, "indexFailed": self.search.failed,
+            "indexing": self.search.indexing or self.search.rebuilding, "indexFailed": self.search.failed,
         }
 
     def rescan(self, progress):

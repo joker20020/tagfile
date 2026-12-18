@@ -10,6 +10,7 @@ from time import time_ns
 
 from ..catalog.search import _date_match
 from ..platform import usn
+from .index_status import validate_index_path
 
 
 _SCHEMA = """
@@ -110,6 +111,37 @@ class SearchIndex:
         self.indexing = False
         self.failed = False
         self.notify = None
+        self.scan_job = None
+
+    @property
+    def rebuilding(self):
+        job = self.scan_job
+        return job is not None and job["status"] in {"queued", "running"}
+
+    def queue_rebuild(self, jobs, virtual_entries):
+        """Share one background scan between the file toolbar and workspace manager."""
+        def track(job):
+            with self.store._lock:
+                self.scan_job = job
+                if job["status"] == "failed":
+                    self.failed = True
+            if job["status"] in {"completed", "failed", "cancelled"} and self.notify and not self.store._released:
+                try:
+                    self.notify()
+                except Exception:
+                    logging.getLogger(__name__).exception("Index notification failed")
+
+        def scan(progress):
+            return self.rebuild(progress, virtual_entries=virtual_entries)
+
+        with self.store._lock:
+            self.store._internal
+            if self.rebuilding:
+                return self.scan_job
+            if self.indexing:
+                raise RuntimeError("索引正在更新，请稍后再试。")
+            self.scan_job = jobs.submit(self.store.workspace_id, "scan", scan, notify=track)
+            return self.scan_job
 
     @staticmethod
     def fingerprint(folder):
@@ -148,11 +180,7 @@ class SearchIndex:
         with self.store._lock:
             self.store._internal
             path = self.store.index_path
-            for suffix in ("", "-journal", "-wal", "-shm"):
-                candidate = path.with_name(path.name + suffix)
-                if (candidate.is_symlink() or candidate.is_junction()
-                        or candidate.exists() and (not candidate.is_file() or candidate.stat().st_nlink > 1)):
-                    raise ValueError("工作空间索引已被重定向")
+            validate_index_path(path)
             try:
                 return self._open()
             except _IncompatibleIndex:
@@ -175,6 +203,7 @@ class SearchIndex:
 
     @staticmethod
     def _write(db, rows, stamp, remove=(), directories=None):
+        before = db.total_changes
         for path in remove:
             for table in ("search_files", "search_dirs"):
                 db.execute(f"DELETE FROM {table} WHERE (path=? OR (path>=? AND path<?)) AND stamp<=?",
@@ -207,6 +236,10 @@ class SearchIndex:
                 values.extend((path, "field:" + key.casefold(), str(value).casefold())
                               for key, value in fields.items())
                 db.executemany("INSERT OR IGNORE INTO search_values VALUES(?,?,?)", values)
+        if db.total_changes != before and (rows or remove):
+            # Row 1 is the completed scan marker. Row 2 includes incremental edits
+            # and deliberately excludes cursor-only writes and status reads.
+            db.execute("INSERT OR REPLACE INTO search_state VALUES(2,?)", (time_ns(),))
 
     def update(self, row, before=None):
         removed = []
@@ -257,6 +290,8 @@ class SearchIndex:
             if self.started:
                 return
             self.started = True
+            if self.rebuilding:
+                return
             self.indexing = True
 
         def build():
@@ -431,16 +466,23 @@ class SearchIndex:
             self._write(db, rows, stamp, removed, directories)
             db.execute("INSERT OR REPLACE INTO search_state VALUES(1,?)", (stamp,))
 
-    def rebuild(self, progress=None):
+    def rebuild(self, progress=None, *, virtual_entries=None):
         with self._maintenance:
             stamp = time_ns()
             cursor, _ = usn.read_changes(self.store.root)
+            # A disk walk cannot see metadata-only files from selective sync.
+            pending = virtual_entries(self.store.workspace_id) if virtual_entries else ()
+            with self.store._lock, closing(self.connect()) as db, db:
+                db.execute("DELETE FROM search_state WHERE id=1")
+                if pending:
+                    self._write(db, pending, stamp)
             total = self.store.index_tree("", stamp, progress)
             with self.store._lock, closing(self.connect()) as db, db:
                 self.store._internal
                 db.execute("DELETE FROM search_files WHERE stamp<?", (stamp,))
                 db.execute("DELETE FROM search_dirs WHERE stamp<?", (stamp,))
                 db.execute("INSERT OR REPLACE INTO search_state VALUES(1,?)", (stamp,))
+                db.execute("INSERT OR REPLACE INTO search_state VALUES(2,?)", (time_ns(),))
                 self._save_cursor(db, cursor)
             self.failed = False
             return {"entries": total}

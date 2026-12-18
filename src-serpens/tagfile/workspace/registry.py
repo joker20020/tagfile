@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from serpens import AppPaths
 
+from .index_status import index_status
 from .mount import read_workspace_id, root_identity, verify_workspace_mount, workspace_marker
 from .records import read_json, write_json
 from .store import WorkspaceStore
@@ -58,6 +59,11 @@ class WorkspaceRegistry:
     def list(self) -> list[Workspace]:
         with self._lock:
             return [self.get(key) for key in self._state["workspaces"]]
+
+    def index_statuses(self):
+        with self._lock:
+            registered = [(self.get(key), self._stores.get(key)) for key in self._state["workspaces"]]
+        return [index_status(workspace, store.search if store else None) for workspace, store in registered]
 
     def get(self, workspace_id: str) -> Workspace:
         with self._lock:

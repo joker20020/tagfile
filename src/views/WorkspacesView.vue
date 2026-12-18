@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import { t as tr } from '@/i18n'
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { invoke } from '@serpens-app/api/core'
+import { locale, t as tr } from '@/i18n'
+import { fileSize, timestamp } from '@/lib/fileColumns'
+import { notify } from '@/services/notify'
+import { workspaceCommand } from '@/services/workspace'
 import EmptyState from '@/components/desktop/EmptyState.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { HardDrive } from '@lucide/vue'
+import { Database, HardDrive, RefreshCw } from '@lucide/vue'
+
 interface Workspace {
   id: string
   name: string
@@ -11,12 +17,110 @@ interface Workspace {
   available: boolean
 }
 
-defineProps<{ workspaces: Workspace[]; busy?: boolean }>()
+const stateLabels = {
+  loading: 'indexLoading', offline: 'offline', missing: 'indexMissing', partial: 'indexPartial',
+  ready: 'indexReady', error: 'indexError', failed: 'taskFailed', queued: 'queued',
+  updating: 'indexUpdating', rebuilding: 'indexRebuilding',
+} as const
+
+const journalLabels = {
+  enabled: 'indexJournalEnabled', pending: 'indexJournalPending',
+  unsupported: 'indexJournalUnsupported', unavailable: 'indexJournalUnavailable',
+} as const
+
+interface IndexSummary {
+  workspaceId: string
+  state: keyof typeof stateLabels
+  count: number | null
+  bytes: number | null
+  updatedAt: number | null
+  usn: keyof typeof journalLabels | null
+  job: { id: string; status: string; completed: number } | null
+}
+
+const props = defineProps<{ workspaces: Workspace[]; busy?: boolean }>()
 const emit = defineEmits<{
   refresh: []
   locate: [workspaceId: string]
   forget: [workspaceId: string]
 }>()
+const indexes = ref<Record<string, IndexSummary>>({})
+const pending = ref(new Set<string>())
+const submitted = new Map<string, string>()
+const readFailed = ref(false)
+const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'short', timeStyle: 'medium', hour12: false }))
+const rows = computed(() => props.workspaces.map((space) => {
+  const info = space.available ? indexes.value[space.id] : undefined
+  const state = !space.available ? 'offline' : info?.state ?? (readFailed.value ? 'error' : 'loading')
+  const running = ['queued', 'rebuilding', 'updating'].includes(state)
+  return { ...space, info, state, running }
+}))
+
+let disposed = false
+let loading = false
+let requested = false
+let timer: ReturnType<typeof setTimeout> | undefined
+
+async function refreshIndexes() {
+  if (disposed) return
+  if (loading) {
+    requested = true
+    return
+  }
+  clearTimeout(timer)
+  if (!props.workspaces.length) {
+    indexes.value = {}
+    return
+  }
+  loading = true
+  try {
+    const result = await invoke<IndexSummary[]>('workspace.indexes', { scope: 'active' })
+    if (disposed) return
+    readFailed.value = false
+    indexes.value = Object.fromEntries(result.map((index) => [index.workspaceId, index]))
+    for (const { workspaceId, job } of result) {
+      if (!job || submitted.get(workspaceId) !== job.id || ['queued', 'running'].includes(job.status)) continue
+      submitted.delete(workspaceId)
+      const name = props.workspaces.find((entry) => entry.id === workspaceId)?.name
+      if (!name) continue
+      if (job.status === 'completed') notify('success', tr('indexRebuildCompleted', { name }))
+      if (job.status === 'failed') notify('error', tr('indexRebuildFailed', { name }))
+    }
+  } catch {
+    readFailed.value = true
+    indexes.value = {}
+  } finally {
+    loading = false
+    if (requested) {
+      requested = false
+      void refreshIndexes()
+    } else if (!disposed && rows.value.some((row) => row.running)) {
+      timer = setTimeout(refreshIndexes, 1200)
+    }
+  }
+}
+
+async function rebuild(space: Workspace) {
+  if (!space.available || pending.value.has(space.id)) return
+  pending.value.add(space.id)
+  try {
+    const job = await workspaceCommand<{ id: string }>(space.id, 'workspace.rebuildIndex')
+    submitted.set(space.id, job.id)
+    notify('info', tr('indexRebuildStarted', { name: space.name }))
+  } catch {
+    notify('error', tr('indexRebuildFailed', { name: space.name }))
+  } finally {
+    await refreshIndexes()
+    pending.value.delete(space.id)
+  }
+}
+
+// The parent refreshes the registry periodically, on reconnect and on explicit refresh.
+watch(() => props.workspaces, refreshIndexes, { immediate: true })
+onUnmounted(() => {
+  disposed = true
+  clearTimeout(timer)
+})
 </script>
 
 <template>
@@ -25,12 +129,12 @@ const emit = defineEmits<{
     <header class="workspace-settings-header">
       <span class="text-muted-foreground">{{ tr('removableDrivesStayRegisteredWhenDisconnected') }}</span>
       <Button type="button" size="sm" variant="outline" :disabled="busy" @click="emit('refresh')">
-        {{ tr('refreshStatus') }}
+        <RefreshCw /> {{ tr('refreshStatus') }}
       </Button>
     </header>
     <EmptyState v-if="!workspaces.length" :description="tr('noRegisteredWorkspaces')" />
     <ul v-else class="workspace-settings-list">
-      <li v-for="workspace in workspaces" :key="workspace.id" class="workspace-settings-row">
+      <li v-for="workspace in rows" :key="workspace.id" class="workspace-settings-row" :data-workspace="workspace.id">
         <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-accent text-primary">
           <HardDrive class="size-5" />
         </span>
@@ -58,6 +162,20 @@ const emit = defineEmits<{
             {{ tr('locateFolder') }}
           </Button>
           <Button
+            v-else
+            type="button"
+            size="sm"
+            variant="outline"
+            class="index-rebuild"
+            :disabled="busy || workspace.running || workspace.state === 'loading'"
+            :loading="pending.has(workspace.id) || workspace.running"
+            :aria-label="tr('indexRebuildNamed', { name: workspace.name })"
+            @click="rebuild(workspace)"
+          >
+            <Database v-if="!pending.has(workspace.id) && !workspace.running" />
+            {{ tr('indexRebuild') }}
+          </Button>
+          <Button
             class="text-destructive"
             type="button"
             size="sm"
@@ -69,12 +187,47 @@ const emit = defineEmits<{
             {{ tr('removeFromList') }}
           </Button>
         </div>
+        <dl class="index-summary" :data-state="workspace.state">
+          <div>
+            <dt>{{ tr('indexStatus') }}</dt>
+            <dd role="status">
+              <span class="index-dot" aria-hidden="true"></span>
+              {{ tr(stateLabels[workspace.state]) }}
+            </dd>
+          </div>
+          <div :title="tr('indexCountHint')">
+            <dt>{{ tr('indexCount') }}</dt>
+            <dd data-index-count>{{ workspace.info?.count?.toLocaleString(locale) ?? '—' }}</dd>
+          </div>
+          <div>
+            <dt>{{ tr('indexSize') }}</dt>
+            <dd data-index-size>{{ fileSize(workspace.info?.bytes, locale) }}</dd>
+          </div>
+          <div>
+            <dt>{{ tr('indexUpdatedAt') }}</dt>
+            <dd data-index-updated>{{ timestamp(workspace.info?.updatedAt, dateFormat) }}</dd>
+          </div>
+          <div :title="workspace.info?.usn === 'pending' ? tr('indexJournalPendingHint')
+            : workspace.info?.usn && workspace.info.usn !== 'enabled' ? tr('indexJournalFallback') : undefined">
+            <dt>USN Journal</dt>
+            <dd :data-usn="workspace.info?.usn">
+              {{ workspace.info?.usn ? tr(journalLabels[workspace.info.usn]) : '—' }}
+            </dd>
+          </div>
+        </dl>
+        <small v-if="workspace.state === 'rebuilding' && workspace.info?.job?.completed" class="text-muted-foreground">
+          {{ tr('indexProgress', { count: workspace.info.job.completed.toLocaleString(locale) }) }}
+        </small>
       </li>
     </ul>
   </section>
 </template>
 
 <style scoped>
+.workspace-settings {
+  container: workspace-manager / inline-size;
+}
+
 .workspace-settings-header,
 .workspace-settings-row {
   display: flex;
@@ -94,7 +247,8 @@ const emit = defineEmits<{
 }
 
 .workspace-settings-row {
-  padding: 14px 18px;
+  padding: 16px 18px;
+  min-width: 0;
 }
 
 .workspace-settings-row + .workspace-settings-row {
@@ -125,7 +279,67 @@ const emit = defineEmits<{
 
 .workspace-settings-actions {
   display: flex;
-  flex: 0 0 auto;
+  gap: 6px;
+  flex-wrap: wrap;
   margin-inline-start: auto;
+}
+.index-summary {
+  flex: 1 0 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1.55fr 1fr;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: calc(var(--radius) - 2px);
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+.index-summary dt {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.index-summary dd {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.index-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: 4px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+  vertical-align: 1px;
+}
+[data-state='ready'] .index-dot {
+  background: var(--success, #179568);
+}
+:is([data-state='queued'], [data-state='updating'], [data-state='rebuilding']) .index-dot {
+  background: var(--primary);
+}
+:is([data-state='error'], [data-state='failed'], [data-state='partial']) .index-dot {
+  background: var(--destructive);
+}
+@container workspace-manager (max-width: 680px) {
+  .index-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .index-summary > div:nth-child(4) {
+    grid-column: span 2;
+  }
+}
+@container workspace-manager (max-width: 480px) {
+  .workspace-settings-actions {
+    flex-basis: 100%;
+  }
+  .index-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .index-summary > div:nth-child(4) {
+    order: 1;
+  }
 }
 </style>

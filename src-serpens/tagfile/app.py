@@ -149,6 +149,11 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
                 availability[identity] = online
             return {"workspaces": workspaces, "active": active, "panes": dict(slots or {})}
 
+    @command("workspace.indexes", "workspace:read")
+    def indexes(*, scope, context):
+        context.check_cancelled()
+        return registry.index_statuses()
+
     @app.command(
         "workspace.choose", permission="workspace:choose", scope="action",
         params={"action": str}, with_context=True,
@@ -247,6 +252,6 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
     register_files(
         command, registry=registry, device_dir=device_dir, watcher=watcher, view_lock=view_lock,
         require_workspace=require_workspace, permits_workspace=permits_workspace,
-        synchronization=synchronization, analysis=analysis,
+        synchronization=synchronization, analysis=analysis, jobs=jobs,
     )
     return app

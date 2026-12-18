@@ -88,23 +88,46 @@ def _parents(page, start, end, changed):
     return next_usn
 
 
+def _query(root, volume, control):
+    identity = root.stat().st_ino
+    journal, first, end, lowest = struct.unpack_from("<Qqqq", control(_QUERY))
+    if not identity or not journal or end <= 0 or not 0 <= max(first, lowest) <= end:
+        raise ValueError("Invalid USN journal")
+    return Cursor(volume, str(identity), str(journal), end), max(first, lowest, 1)
+
+
+def _usable(previous, cursor, first):
+    return (previous is not None and previous.volume == cursor.volume and previous.root == cursor.root
+            and previous.journal == cursor.journal and first <= previous.position <= cursor.position
+            and cursor.position - previous.position <= _MAX_BYTES)
+
+
+def status(root, previous):
+    """Probe the current volume without consuming records or moving the saved checkpoint."""
+    if sys.platform != "win32":
+        return "unsupported"
+    try:
+        with _directory(root) as (volume, control):
+            cursor, first = _query(root, volume, control)
+            # Query access does not guarantee permission to read unprivileged records.
+            data = control(_READ, _REQUEST.pack(cursor.position, 0xFFFFFFFF, 0, 0, 0, int(cursor.journal)))
+            if len(data) < 8:
+                return "unavailable"
+            return "enabled" if _usable(previous, cursor, first) else "pending"
+    except (OSError, AttributeError, ValueError, struct.error):
+        return "unavailable"
+
+
 def read_changes(root, previous=None, *, cancelled=lambda: False):
     """Return (pre-scan watermark, dirty parent IDs). None means use portable reconciliation."""
     if sys.platform != "win32":
         return None, None
     try:
         with _directory(root) as (volume, control):
-            identity = root.stat().st_ino
-            if not identity:
-                return None, None
-            journal, first, end, lowest = struct.unpack_from("<Qqqq", control(_QUERY))
-            if not journal or end <= 0 or not 0 <= max(first, lowest) <= end:
-                return None, None
-            cursor = Cursor(volume, str(identity), str(journal), end)
-            if (previous is None or previous.volume != volume or previous.root != cursor.root
-                    or previous.journal != cursor.journal or not max(first, lowest, 1) <= previous.position <= end
-                    or end - previous.position > _MAX_BYTES):
+            cursor, first = _query(root, volume, control)
+            if not _usable(previous, cursor, first):
                 return cursor, None
+            journal, end = int(cursor.journal), cursor.position
             start = previous.position
             changed = set()
             # Freeze the upper bound before applying changes. Events during indexing

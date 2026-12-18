@@ -55,6 +55,18 @@ def reader(monkeypatch, store, pages):
     return point, calls
 
 
+def test_status_probes_read_access_without_consuming_changes(monkeypatch, store):
+    pages = {200: struct.pack("<q", 200)}
+    saved, calls = reader(monkeypatch, store, pages)
+    assert usn.status(store.root, None) == "pending"
+    assert usn.status(store.root, saved) == "enabled"
+    expired = usn.Cursor(saved.volume, saved.root, saved.journal, 49)
+    assert usn.status(store.root, expired) == "pending"
+    pages[200] = b""
+    assert usn.status(store.root, saved) == "unavailable"
+    assert calls == [200] * 4
+
+
 def test_multiple_pages_filter_boundary_and_duplicate_parents(monkeypatch, store):
     saved, calls = reader(monkeypatch, store, {
         100: struct.pack("<q", 150) + record(123, 101) + record(123, 117),
@@ -96,6 +108,7 @@ def test_portable_path_for_other_platforms_or_denied_journal(monkeypatch, store,
         raise PermissionError
     monkeypatch.setattr(usn, "sys", SimpleNamespace(platform=platform))
     monkeypatch.setattr(usn, "_directory", denied)
+    assert usn.status(store.root, None) == ("unavailable" if platform == "win32" else "unsupported")
     store.search.rebuild()
     item = store.root / "files" / "item.txt"
     item.rename(item.with_name("new.txt"))
@@ -195,6 +208,8 @@ def test_live_unprivileged_journal_detects_offline_content_and_move(monkeypatch,
     initial = cursor(store)
     if not initial or usn.read_changes(store.root, initial)[1] is None:
         pytest.skip("No readable NTFS change journal")
+    assert usn.status(store.root, initial) == "enabled"
+    assert cursor(store) == initial
     original, visits = store._walk, []
 
     def observe(path, *args, **kwargs):
