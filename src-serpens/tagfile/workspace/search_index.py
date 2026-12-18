@@ -2,12 +2,14 @@
 
 from contextlib import closing
 import logging
+import os
 import sqlite3
 from stat import S_ISDIR
 from threading import RLock, Thread
 from time import time_ns
 
 from ..catalog.search import _date_match
+from ..platform import usn
 
 
 _SCHEMA = """
@@ -29,6 +31,21 @@ CREATE TABLE IF NOT EXISTS search_dirs (
 );
 CREATE TABLE IF NOT EXISTS search_state (id INTEGER PRIMARY KEY, completed INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workspace (id TEXT PRIMARY KEY, version INTEGER NOT NULL);
+"""
+
+# Volume-specific hints travel with a physical drive. Replica.apply_sync never
+# imports another volume's references or cursor through logical synchronization.
+_USN_SCHEMA = """
+CREATE TABLE IF NOT EXISTS usn_dirs (
+    path TEXT PRIMARY KEY REFERENCES search_dirs(path) ON DELETE CASCADE,
+    ref TEXT NOT NULL, sidecar_ref TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS usn_parent ON usn_dirs(ref);
+CREATE INDEX IF NOT EXISTS usn_sidecar ON usn_dirs(sidecar_ref) WHERE sidecar_ref<>'';
+CREATE TABLE IF NOT EXISTS usn_cursor (
+    id INTEGER PRIMARY KEY, volume TEXT NOT NULL, root TEXT NOT NULL,
+    journal TEXT NOT NULL, position INTEGER NOT NULL
+);
 """
 
 
@@ -99,14 +116,15 @@ class SearchIndex:
         info = folder.stat()
         if not S_ISDIR(info.st_mode):
             raise NotADirectoryError(folder)
-        modified = info.st_mtime_ns
+        modified, ref = info.st_mtime_ns, str(info.st_ino)
         sidecars = folder / ".ts"
         try:
             if sidecars.is_symlink() or sidecars.is_junction():
-                return modified, 0
-            return modified, sidecars.stat().st_mtime_ns
+                return modified, 0, ref, ""
+            sidecar = sidecars.stat()
+            return modified, sidecar.st_mtime_ns, ref, str(sidecar.st_ino)
         except OSError:
-            return modified, 0
+            return modified, 0, ref, ""
 
     def _open(self):
         db = sqlite3.connect(self.store.index_path)
@@ -119,6 +137,8 @@ class SearchIndex:
                     db.execute("INSERT OR IGNORE INTO workspace VALUES(?,1)", (self.store.workspace_id,))
             if db.execute("SELECT id,version FROM workspace").fetchall() != [(self.store.workspace_id, 1)]:
                 raise _IncompatibleIndex("搜索索引与当前工作空间或版本不匹配")
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='usn_cursor'").fetchone():
+                db.executescript(_USN_SCHEMA)
             return db
         except Exception:
             db.close()
@@ -163,7 +183,11 @@ class SearchIndex:
             db.executemany("""
                 INSERT INTO search_dirs VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET
                 modified=excluded.modified,sidecar=excluded.sidecar,stamp=excluded.stamp WHERE stamp<=excluded.stamp
-            """, ((path, *value, stamp) for path, value in directories.items()))
+            """, ((path, *value[:2], stamp) for path, value in directories.items()))
+            db.executemany("""
+                INSERT OR REPLACE INTO usn_dirs
+                SELECT path,?,? FROM search_dirs WHERE path=? AND stamp=?
+            """, ((value[2], value[3], path, stamp) for path, value in directories.items()))
         for row in rows:
             path = row["path"]
             tags = row.get("tags", ())
@@ -249,22 +273,73 @@ class SearchIndex:
 
         Thread(target=build, daemon=True, name="tagfile-search-index").start()
 
+    @staticmethod
+    def _save_cursor(db, cursor):
+        if cursor is None:
+            db.execute("DELETE FROM usn_cursor")
+        else:
+            db.execute("INSERT OR REPLACE INTO usn_cursor VALUES(1,?,?,?,?)",
+                       (cursor.volume, cursor.root, cursor.journal, cursor.position))
+
+    @staticmethod
+    def _directories(db, parents):
+        query = """
+            SELECT d.path,d.modified,d.sidecar,u.ref,u.sidecar_ref,d.stamp
+            FROM search_dirs d LEFT JOIN usn_dirs u ON d.path=u.path
+        """
+        if parents is None:
+            return {path: tuple(row) for path, *row in db.execute(query)}
+        # Resolve only known workspace directories. Names and records belonging
+        # to other parts of this volume never become paths in Tagfile.
+        known = {}
+        refs = list(parents)
+        for offset in range(0, len(refs), 400):
+            group = refs[offset:offset + 400]
+            marks = ",".join("?" for _ in group)
+            sql = query + f""" WHERE d.path IN (
+                SELECT path FROM usn_dirs WHERE ref IN ({marks})
+                UNION SELECT path FROM usn_dirs WHERE sidecar_ref<>'' AND sidecar_ref IN ({marks})
+            )"""
+            known.update((path, tuple(row)) for path, *row in db.execute(sql, group * 2))
+        return known
+
+    @staticmethod
+    def _sidecars_changed(folder, stamp):
+        # On a volume without a journal an in-place JSON edit need not touch
+        # the .ts directory timestamp. Limit this check to actual sidecar folders.
+        with os.scandir(folder / ".ts") as files:
+            return any(item.name.casefold().endswith(".json") and
+                       item.stat(follow_symlinks=False).st_mtime_ns > stamp for item in files)
+
     def reconcile(self):
-        """Check directory timestamps, listing only directories changed while disconnected."""
+        """Prefer journal deltas. An absent or invalid cursor requires a portable baseline."""
         with self._maintenance:
             if not self.complete():
                 return self.rebuild()
             with closing(self.connect()) as db:
-                known = {path: (mtime, sidecar) for path, mtime, sidecar in
-                         db.execute("SELECT path,modified,sidecar FROM search_dirs")}
-            if "" not in known:
-                return self.rebuild()
-            for relative, previous in known.items():
+                if not db.execute("SELECT 1 FROM search_dirs WHERE path=''").fetchone():
+                    return self.rebuild()
+                saved = db.execute("SELECT volume,root,journal,position FROM usn_cursor WHERE id=1").fetchone()
+            previous = usn.Cursor(*saved) if saved and isinstance(saved[3], int) else None
+            cursor, parents = usn.read_changes(self.store.root, previous, cancelled=lambda: self.store._released)
+            if self.store._released:
+                return
+            with closing(self.connect()) as db:
+                known = self._directories(db, parents)
+            # A missing mapping after an upgrade must be filled even when mtimes match.
+            mappings = {}
+            for relative, prior in known.items():
                 if self.store._released:
                     return
                 try:
                     folder = self.store._resolve(relative)
                     current = self.fingerprint(folder)
+                    dirty = parents is not None or current[:2] != prior[:2]
+                    if not dirty and current[1]:
+                        try:
+                            dirty = self._sidecars_changed(folder, prior[4])
+                        except OSError:
+                            dirty = True
                 except NotADirectoryError:
                     if relative:
                         self.write([], remove=[relative])
@@ -275,35 +350,56 @@ class SearchIndex:
                         self.write([], remove=[relative])
                     continue
                 except OSError:
+                    cursor = None
                     continue
-                if previous != current:
-                    self._refresh_directory(relative, folder, current, known)
+                if dirty:
+                    if not self._refresh_directory(relative, folder, current, prior):
+                        cursor = None
+                elif current[2:] != prior[2:4]:
+                    mappings[relative] = current
+                    if len(mappings) == 512:
+                        self.write([], directories=mappings)
+                        mappings.clear()
+            if mappings:
+                self.write([], directories=mappings)
+            # Advance only after all affected rows are durable. Interrupted work
+            # is safe to replay from the previous position on the next attachment.
+            if cursor != previous:
+                with self.store._lock, closing(self.connect()) as db, db:
+                    self._save_cursor(db, cursor)
             self.failed = False
 
-    def _refresh_directory(self, relative, folder, current, known):
+    def _refresh_directory(self, relative, folder, current, prior):
         stamp = time_ns()
         snapshot = self.store.listing_snapshot()
         with closing(self.connect()) as db:
-            previous = {path for path, in db.execute("SELECT path FROM search_files WHERE parent=?", (relative,))}
+            previous = {path: (directory, ref) for path, directory, ref in db.execute("""
+                SELECT f.path,f.folder,u.ref FROM search_files f LEFT JOIN usn_dirs u ON f.path=u.path
+                WHERE f.parent=?
+            """, (relative,))}
         batch, new_dirs = [], []
         try:
             for row in self.store._walk(folder, snapshot, False, lambda: None, indexing=True):
                 path = row["path"]
-                previous.discard(path)
-                if row["directory"] and path not in known:
-                    new_dirs.append(path)
+                was_folder, old_ref = previous.pop(path, (False, None))
+                if row["directory"]:
+                    if not was_folder or (old_ref and str((self.store.root / path).stat().st_ino) != old_ref):
+                        new_dirs.append(path)
+                elif was_folder:
+                    self.write([], stamp=stamp, remove=[path])
                 batch.append(row)
                 if len(batch) == 512:
                     self.write(batch, stamp=stamp)
                     batch.clear()
         except OSError:
-            return
-        if relative and current[1] != known[relative][1]:
+            return False
+        if relative and (current[1] or prior[1]):
             batch.append(self.store._entry(folder, snapshot.metadata, snapshot=snapshot))
         self.write(batch, stamp=stamp, remove=previous)
         for path in new_dirs:
-            self.store.index_tree(path, stamp)
+            self._refresh_tree(path, stamp)
         self.write([], stamp=stamp, directories={relative: current})
+        return True
 
     def apply_sync(self, entries, changed, removed):
         """Publish merged signed records as search rows in one transaction, without walking files."""
@@ -338,12 +434,14 @@ class SearchIndex:
     def rebuild(self, progress=None):
         with self._maintenance:
             stamp = time_ns()
+            cursor, _ = usn.read_changes(self.store.root)
             total = self.store.index_tree("", stamp, progress)
             with self.store._lock, closing(self.connect()) as db, db:
                 self.store._internal
                 db.execute("DELETE FROM search_files WHERE stamp<?", (stamp,))
                 db.execute("DELETE FROM search_dirs WHERE stamp<?", (stamp,))
                 db.execute("INSERT OR REPLACE INTO search_state VALUES(1,?)", (stamp,))
+                self._save_cursor(db, cursor)
             self.failed = False
             return {"entries": total}
 
@@ -376,9 +474,11 @@ class SearchIndex:
             if changed or removed:
                 self.write(changed, stamp=stamp, remove=removed)
             for relative in folders:
-                self.store.index_tree(relative, stamp)
-                with self.store._lock, closing(self.connect()) as db, db:
-                    self.store._internal
-                    for table in ("search_files", "search_dirs"):
-                        db.execute(f"DELETE FROM {table} WHERE path>=? AND path<? AND stamp<?",
-                                   (*_scope(relative), stamp))
+                self._refresh_tree(relative, stamp)
+
+    def _refresh_tree(self, relative, stamp):
+        self.store.index_tree(relative, stamp)
+        with self.store._lock, closing(self.connect()) as db, db:
+            for table in ("search_files", "search_dirs"):
+                db.execute(f"DELETE FROM {table} WHERE path>=? AND path<? AND stamp<?",
+                           (*_scope(relative), stamp))
