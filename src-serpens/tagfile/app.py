@@ -155,6 +155,21 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
         return registry.index_statuses()
 
     @app.command(
+        "workspace.chooseExclusion", permission="workspace:choose", scope="action",
+        params={"action": str, "workspaceId": str}, with_context=True,
+    )
+    def choose_exclusion(*, action, workspaceId, context):
+        workspace = registry.get(workspaceId)
+        selected = pick_external("directory", context)
+        if selected is None:
+            return None
+        context.check_cancelled()
+        path = selected.resolve(strict=True)
+        if not workspace.available or not path.is_dir() or path == workspace.root or not path.is_relative_to(workspace.root):
+            raise ValueError("请选择此工作空间中的子目录")
+        return path.relative_to(workspace.root).as_posix()
+
+    @app.command(
         "workspace.choose", permission="workspace:choose", scope="action",
         params={"action": str}, with_context=True,
     )

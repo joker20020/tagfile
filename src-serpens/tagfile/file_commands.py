@@ -1,6 +1,7 @@
 """File browsing, search, preview and metadata commands for the current document."""
 
 from .preview import describe_preview, read_preview_chunk, thumbnail
+from .workspace.index_rules import IndexRules, SYSTEM_DIRS
 
 
 def register_files(command, *, registry, device_dir, watcher, view_lock, require_workspace,
@@ -40,6 +41,19 @@ def register_files(command, *, registry, device_dir, watcher, view_lock, require
         return [item for item in synchronization().status(workspace_id)["entries"]
                 if item["contentState"] == "notDownloaded"]
 
+    @command("workspace.indexRules", "workspace:read", workspaceId=str)
+    def index_rules(*, scope, workspaceId, context):
+        context.check_cancelled()
+        rules = registry.store(workspaceId).search.rules
+        return {"rules": rules.data, "defaults": list(SYSTEM_DIRS)}
+
+    @command("workspace.setIndexRules", "workspace:edit", workspaceId=str, rules=dict)
+    def set_rules(*, scope, workspaceId, rules, context):
+        validated = IndexRules(rules)
+        with view_lock:
+            context.check_cancelled()
+            return registry.store(workspaceId).search.queue_rebuild(jobs, virtual_entries, validated)
+
     @command("workspace.rebuildIndex", "workspace:edit", workspaceId=str)
     def rebuild_index(*, scope, workspaceId, context):
         # Management commands can target any registered volume without activating a pane.
@@ -52,13 +66,27 @@ def register_files(command, *, registry, device_dir, watcher, view_lock, require
         store = require_workspace(context, workspaceId)
         return store.search.queue_rebuild(jobs, virtual_entries)
 
+    @command("catalog.directoryTags", "workspace:read", workspaceId=str, directory=str, recursive=bool)
+    def directory_tags(*, scope, workspaceId, directory, recursive, context):
+        store = require_workspace(context, workspaceId)
+        store._resolve(directory)
+        attach_index(store, context)
+        tags = store.search.directory_tags(directory, recursive)
+        context.check_cancelled()
+        return {"tags": tags, "indexing": store.search.indexing or store.search.rebuilding,
+                "failed": store.search.failed}
+
+    @command("entries.listDirect", "workspace:read", workspaceId=str, directory=str, offset=int, limit=int, query=str)
+    def direct_entries(**params):
+        return entries(**params, direct=True)
+
     @command("entries.list", "workspace:read", workspaceId=str, directory=str, offset=int, limit=int, query=str)
-    def entries(*, scope, workspaceId, directory, offset, limit, query, context):
+    def entries(*, scope, workspaceId, directory, offset, limit, query, context, direct=False):
         with view_lock:
             store = require_workspace(context, workspaceId)
         attach_index(store, context)
         page = store.list_entries(directory, offset, limit, query, virtual=virtual_entries(workspaceId),
-                                  check_cancelled=context.check_cancelled)
+                                  direct=direct, check_cancelled=context.check_cancelled)
         context.check_cancelled()
         with view_lock:
             if permits_workspace(context, workspaceId) and not query:

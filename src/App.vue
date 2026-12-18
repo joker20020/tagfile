@@ -125,6 +125,7 @@ interface Pane {
   entries: Entry[]
   query: string
   appliedQuery: string
+  folderScope: 'direct' | 'tree' | null
   searching: boolean
   indexing: boolean
   indexFailed: boolean
@@ -217,6 +218,7 @@ function newPane(space: Space | null = null, directory = space?.directory ?? '')
     entries: [],
     query: '',
     appliedQuery: '',
+    folderScope: null,
     searching: false,
     indexing: false,
     indexFailed: false,
@@ -526,13 +528,13 @@ async function searchPane(side: Side, id: string, query: string, offset: number,
   const args = { scope: 'active', workspaceId: id, directory: pane.directory, query }
   const options = { signal: controller.signal, timeoutMs: 30_000 }
   try {
-    const result = across.value
+    const result = across.value && !pane.folderScope
       ? await invoke<Page>('entries.searchSpaces', {
           scope: 'active',
           workspaceIds: spaces.value.filter((item) => item.available).map((item) => item.id),
           query, offset, limit: 100,
         }, options)
-      : await invoke<Page>('entries.list', { ...args, offset, limit: 100 }, options)
+      : await invoke<Page>(pane.folderScope === 'direct' ? 'entries.listDirect' : 'entries.list', { ...args, offset, limit: 100 }, options)
     if (!current()) return
     applyPage(side, result)
     if (restored && !pane.selected) restoreSelection(pane, restored)
@@ -681,7 +683,7 @@ async function refreshWorkspaceStatus(explicit = false) {
 
 const tabSides = ['left', 'right'] as const
 const tabIds = reactive<Record<Side, string[]>>({ left: [], right: [] })
-type TabLocation = Pick<Pane, 'directory' | 'link' | 'page' | 'marked' | 'query' | 'appliedQuery'> & {
+type TabLocation = Pick<Pane, 'directory' | 'link' | 'page' | 'marked' | 'query' | 'appliedQuery' | 'folderScope'> & {
   selection?: string
 }
 const locations: Record<Side, Map<string, TabLocation>> = { left: new Map(), right: new Map() }
@@ -734,8 +736,8 @@ async function mountPane(side: Side, space: Space | null, directory?: string) {
   finishDrag()
   const pane = panes[side]
   if (pane.space && tabIds[side].includes(pane.space.id)) {
-    const { directory, link, page, marked, query, appliedQuery } = pane
-    locations[side].set(pane.space.id, { directory, link, page, marked, query, appliedQuery, selection: pane.selected?.id })
+    const { directory, link, page, marked, query, appliedQuery, folderScope } = pane
+    locations[side].set(pane.space.id, { directory, link, page, marked, query, appliedQuery, folderScope, selection: pane.selected?.id })
   }
   const saved = space && locations[side].get(space.id)
   Object.assign(pane, newPane(space, saved?.directory ?? directory), { revision: pane.revision + 1 })
@@ -745,6 +747,7 @@ async function mountPane(side: Side, space: Space | null, directory?: string) {
   locations[side].delete(space.id)
   if (saved) {
     pane.page = saved.page
+    pane.folderScope = saved.folderScope
     pane.appliedQuery = saved.appliedQuery
     pane.link = saved.link
   }
@@ -885,23 +888,27 @@ async function navigate(side: Side, path: string) {
     pane.marked = []
     pane.query = ''
     pane.appliedQuery = ''
+    pane.folderScope = null
     pane.page = 1
     await load(side)
   })
 }
 
-async function goToPage(side: Side, page = 1) {
+async function goToPage(side: Side, page = 1, scope?: Pane['folderScope']) {
   await run(async () => {
     focused.value = side
-    panes[side].page = page
-    panes[side].appliedQuery = panes[side].query.trim()
+    const pane = panes[side]
+    pane.page = page
+    const query = pane.query.trim()
+    if (!query || query !== pane.appliedQuery || scope !== undefined) pane.folderScope = query ? scope ?? null : null
+    pane.appliedQuery = query
     await load(side)
   })
 }
 
-async function searchTags(value: string) {
+async function searchTags(value: string, recursive?: boolean) {
   currentPane.value.query = value
-  await goToPage(focused.value)
+  await goToPage(focused.value, 1, recursive === undefined ? null : recursive ? 'tree' : 'direct')
 }
 
 function toggleDual() {
@@ -1542,7 +1549,7 @@ onUnmounted(() => {
         :aria-label="tr('searchFiles')"
         :placeholder="narrow ? tr('searchFiles') : (dual ? labels[focused] + ' · ' : '') + tr('searchFilesTagsOrFields')"
         :disabled="!!currentPane.link || !active.available"
-        @keydown.enter.prevent="!$event.isComposing && goToPage(focused)"
+        @keydown.enter.prevent="!$event.isComposing && goToPage(focused, 1, null)"
         @clear="goToPage(focused)"
       />
       <kbd v-if="!currentPane.query">{{ shortcuts.search }}</kbd>
@@ -1953,7 +1960,7 @@ onUnmounted(() => {
                               goToPage(side)
                             "
                           >
-                            <span class="truncate">{{ panes[side].appliedQuery }}</span>
+                            <span class="truncate">{{ panes[side].folderScope === 'direct' ? tr('folderOnly') + ' · ' : '' }}{{ panes[side].appliedQuery }}</span>
                             <Close />
                           </Button>
                           <Button
@@ -2569,6 +2576,9 @@ onUnmounted(() => {
         :workspace-id="active.id"
         :directory="currentPane.directory"
         :used-tags="usedTags"
+        :linked="!!currentPane.link"
+        :folder-scope="currentPane.folderScope"
+        :filter="currentPane.folderScope ? currentPane.appliedQuery : ''"
         :revision="catalogRevision"
         @query="searchTags"
         @tag="(value) => bulk({ tag: value })"

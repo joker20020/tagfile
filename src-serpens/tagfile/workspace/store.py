@@ -222,6 +222,8 @@ class WorkspaceStore:
                         continue
                     folder = child.is_dir(follow_symlinks=False)
                     relative = prefix + child.name
+                    if indexing and self.search.rules.excludes(relative):
+                        continue
                     if folder and (recursive or indexing) and Path(child.path) == self.device_path.parent.parent:
                         continue  # Never index our own device cache on a system drive.
                     if folder and recursive:
@@ -253,7 +255,8 @@ class WorkspaceStore:
         # Seed the first search immediately, even if the tagged folder is deep in a large drive.
         if not directory:
             for item in snapshot.paths.values():
-                if (item["tags"] or item["fields"]) and is_utf8_path(item["path"]) and (self.root / item["path"]).exists():
+                if ((item["tags"] or item["fields"]) and is_utf8_path(item["path"])
+                        and not self.search.rules.excludes(item["path"]) and (self.root / item["path"]).exists()):
                     batch.append(item)
                     if len(batch) >= 512:
                         self.search.write(batch, stamp=stamp)
@@ -285,22 +288,23 @@ class WorkspaceStore:
                                   [(item["id"], item["path"]) for item in rows])
 
     def list_entries(self, directory: str, offset: int, limit: int, query: str = "", *, recursive=False,
-                     virtual=(), check_cancelled=lambda: None) -> dict:
+                     virtual=(), direct=False, check_cancelled=lambda: None) -> dict:
         if offset < 0 or not 1 <= limit <= 256:
             raise ValueError("页大小必须在 1 到 256 之间。")
         check_cancelled()
         tokens = search_tokens(query)
         current = self._resolve(directory)
-        if tokens and not self.search.started and not self.search.complete():
+        if tokens and not self.search.started and not self.search.rebuilding and not self.search.complete():
             # Headless callers have no watcher. Populate the index once before their first query.
             self.search.rebuild()
         snapshot = self.listing_snapshot(refresh=not self.search.started and not tokens)
         folder = self._entry(current, snapshot.metadata, snapshot=snapshot) if current != self.root else None
         rows, total = [], 0
         if tokens:
+            virtual = [row for row in virtual if not self.search.rules.excludes(row["path"])]
             start = 0 if virtual else offset
             total, paths = self.search.find(directory, tokens, offset + limit - start, check_cancelled,
-                                            offset=start, fields=snapshot.schema["fields"], virtual=virtual)
+                                            offset=start, fields=snapshot.schema["fields"], virtual=virtual, direct=direct)
             for relative in paths:
                 check_cancelled()
                 try:
@@ -328,7 +332,7 @@ class WorkspaceStore:
         for row in virtual:
             check_cancelled()
             relative = PurePosixPath(row["path"])
-            inside = scope in relative.parents if tokens or recursive else relative.parent == scope
+            inside = scope in relative.parents if (tokens or recursive) and not direct else relative.parent == scope
             if row["path"] not in observed and inside and (not tokens or matches_tokens(row, tokens)):
                 rows.append(row)
                 total += 1

@@ -6,6 +6,7 @@ import { fileSize, timestamp } from '@/lib/fileColumns'
 import { notify } from '@/services/notify'
 import { workspaceCommand } from '@/services/workspace'
 import EmptyState from '@/components/desktop/EmptyState.vue'
+import IndexRulesDialog from '@/components/IndexRulesDialog.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Database, HardDrive, RefreshCw } from '@lucide/vue'
@@ -55,6 +56,15 @@ const rows = computed(() => props.workspaces.map((space) => {
   const running = ['queued', 'rebuilding', 'updating'].includes(state)
   return { ...space, info, state, running }
 }))
+
+const editing = ref('')
+const target = computed(() => rows.value.find(row => row.id === editing.value && row.available))
+function submittedRules(id: string) {
+  if (!target.value) return
+  submitted.set(target.value.id, id)
+  notify('info', tr('indexRebuildStarted', { name: target.value.name }))
+  void refreshIndexes()
+}
 
 let disposed = false
 let loading = false
@@ -150,6 +160,10 @@ onUnmounted(() => {
           </span>
         </div>
         <div class="workspace-settings-actions">
+          <Button v-if="workspace.available" type="button" size="sm" variant="outline" class="index-rules"
+            :disabled="busy" :aria-label="tr('indexRules') + ' · ' + workspace.name" @click="editing = workspace.id">
+            {{ tr('indexRules') }}
+          </Button>
           <Button
             type="button"
             size="sm"
@@ -223,6 +237,8 @@ onUnmounted(() => {
         </small>
       </li>
     </ul>
+    <IndexRulesDialog v-if="target" :key="target.id" :workspace-id="target.id" :name="target.name"
+      :running="target.running || pending.has(target.id)" @close="editing = ''" @submitted="submittedRules" />
   </section>
 </template>
 

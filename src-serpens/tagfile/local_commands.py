@@ -19,13 +19,16 @@ def register_local(command, require_workspace, jobs, pick_external, device_dir, 
             # Older workspaces may have native tags but no library yet. Keep reads side-effect free.
             if "collectMax" not in data:
                 catalog.include_existing(data, store.listing_snapshot().metadata)
-            root = store._resolve(directory)
-            path = root / ".ts" / "tsl.json"
-            if path.is_file() and not path.parent.is_junction() and not path.parent.is_symlink() and not path.is_symlink():
-                try:
-                    data["locationGroups"] = read_json(path).get("tagGroups", [])
-                except ValueError:
-                    pass
+            store._resolve(directory)
+        return data
+
+    @command("catalog.folderGroups", "workspace:read", workspaceId=str, directory=str)
+    def folder_groups(*, scope, workspaceId, directory, context):
+        store = require_workspace(context, workspaceId)
+        data = catalog_view(store.catalog, directory, store)
+        path = store._resolve(directory) / ".ts" / "tsl.json"
+        if path.is_file() and not path.parent.is_junction() and not path.parent.is_symlink() and not path.is_symlink():
+            data["locationGroups"] = read_json(path).get("tagGroups", [])
         return data
 
     @command("jobs.get", "workspace:read", workspaceId=str, jobId=str)

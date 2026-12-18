@@ -37,7 +37,8 @@ def test_rebuild_another_workspace_from_manager(mode, tmp_path, windows_host, mo
         return original(self, progress, **kwargs)
 
     monkeypatch.setattr(SearchIndex, "rebuild", delayed)
-    with windows_host(create_app(device_dir=device), visible=False) as host:
+    app = create_app(device_dir=device, pick_folder=lambda: other / "folder")
+    with windows_host(app, visible=False) as host:
         window = host.windows["main"]
 
         def wait(expression):
@@ -75,5 +76,18 @@ def test_rebuild_another_workspace_from_manager(mode, tmp_path, windows_host, mo
         assert window.evaluate(element(row + "[data-usn]") + ".dataset.usn") in ("enabled", "pending", "unavailable")
         assert window.evaluate("""Array.from(document.querySelectorAll('.workspace-settings-row, .index-summary'))
             .every(item => item.scrollWidth <= item.clientWidth + 1)""")
+        click(row + ".index-rules")
+        click(".choose-exclusion")
+        wait("!!document.querySelector('.index-rules-form li [title=folder]')")
+        window.evaluate("""{ const area=document.querySelector('#index-patterns')
+            area.value='*.tmp'; area.dispatchEvent(new Event('input', {bubbles:true})) }; null""")
+        click(".index-rules-form button[type=submit]")
+        wait(element(row + "[data-index-count]") + ".textContent.trim() === '0'")
+        wait("!!" + element(row + '[data-state="ready"]'))
+        assert (other / "folder" / "note.md").exists()
+        click(row + ".index-rules")
+        wait("document.querySelector('#index-patterns')?.value === '*.tmp'")
+        click("[data-slot=dialog-close]")
+        wait("!document.querySelector('.index-rules-form')")
         click('[data-view="files"]')
         wait(f"!!{current}")

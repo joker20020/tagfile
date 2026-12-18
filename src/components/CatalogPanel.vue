@@ -61,9 +61,17 @@ interface Catalog {
   dragOrder?: boolean
 }
 
-const props = defineProps<{ workspaceId: string; directory: string; usedTags: string[]; revision: number }>()
+const props = defineProps<{
+  workspaceId: string
+  directory: string
+  usedTags: string[]
+  revision: number
+  linked: boolean
+  filter: string
+  folderScope: 'tree' | 'direct' | null
+}>()
 const emit = defineEmits<{
-  query: [value: string]
+  query: [value: string, recursive?: boolean]
   tag: [value: string]
   fields: [value: Field[]]
   changed: []
@@ -104,10 +112,51 @@ const personal = ref(false)
 const locationFormat = ref(false)
 const upload = ref<HTMLInputElement>()
 const groups = computed(() => (personal.value ? catalog.value?.personalGroups : catalog.value?.groups) ?? [])
-const directoryCatalog = ref<{ path: string; groups: Group[] }>()
-const directoryGroups = computed(() =>
-  directoryCatalog.value?.path === props.directory ? directoryCatalog.value.groups : [],
-)
+interface TagCounts {
+  tags: { title: string; count: number }[]
+  indexing: boolean
+  failed: boolean
+}
+const counts = ref<TagCounts>()
+const countError = ref(false)
+const counting = ref(false)
+const recursive = ref(props.folderScope === 'tree')
+watch(() => props.folderScope, (scope) => {
+  if (scope) recursive.value = scope === 'tree'
+})
+const tagFilter = ref('')
+const visibleCounts = computed(() => counts.value?.tags.filter((item) =>
+  item.title.toLowerCase().includes(tagFilter.value.trim().toLowerCase()),
+) ?? [])
+let countRequest = 0
+async function countTags() {
+  const version = ++countRequest
+  if (activeTab.value !== 'directory' || props.linked) return
+  counting.value = true
+  countError.value = false
+  try {
+    const result = await request<TagCounts>('catalog.directoryTags', {
+      directory: props.directory, recursive: recursive.value,
+    })
+    if (version === countRequest) counts.value = result
+  } catch {
+    if (version === countRequest) countError.value = true
+  } finally {
+    if (version === countRequest) counting.value = false
+  }
+}
+watch([() => props.directory, () => props.linked, recursive], () => {
+  counts.value = undefined
+  tagFilter.value = ''
+})
+function changeScope(value: boolean) {
+  recursive.value = value
+  if (props.filter) emit('query', props.filter, value)
+}
+watch([activeTab, recursive, () => props.directory, () => props.linked, () => props.usedTags, () => props.revision], countTags)
+function folderQuery(title: string) {
+  return JSON.stringify('+' + title)
+}
 const expandedGroups = ref<string[]>([])
 const defaultColor = ref('#dbe7fb')
 const defaultTextColor = ref('#202638')
@@ -163,7 +212,6 @@ async function refresh(manual = false) {
     const data = await request<Catalog>('catalog.read', { directory: path })
     if (path !== props.directory) return
     apply(data)
-    directoryCatalog.value = { path, groups: data.locationGroups ?? [] }
     if (manual) notify('success', tr('folderTagsRefreshed'))
   }, tr('cannotLoadTheTagLibraryTry'))
   if (path === props.directory) loadFailed.value = !loaded && !catalog.value
@@ -264,6 +312,25 @@ function savePreferences() {
     defaultTextColor: defaultTextColor.value,
     dragOrder: dragOrder.value,
   })
+}
+
+async function importFolderGroups() {
+  const directory = props.directory
+  const destination = personal.value
+  await evaluate(async () => {
+    const data = await request<Catalog>('catalog.folderGroups', { directory })
+    if (directory !== props.directory) return
+    if (!data.locationGroups.length) return notify('info', tr('noTagspacesGroupsInThisFolder'))
+    const current = destination ? data.personalGroups : data.groups
+    const incoming = data.locationGroups.filter((g) =>
+      !current.some((item) => g.uuid ? item.uuid === g.uuid : item.title === g.title),
+    )
+    if (!incoming.length) return notify('info', tr('folderGroupsImported'))
+    apply(await request<Catalog>('catalog.update', {
+      action: destination ? 'personal' : 'groups', values: { groups: [...current, ...incoming] },
+    }))
+    notify('success', tr('tagLibraryImported'))
+  }, tr('cannotImportTheTagLibraryCheck'))
 }
 
 async function importLibrary() {
@@ -670,46 +737,36 @@ function presets() {
       </TabsContent>
 
       <TabsContent value="directory">
-        <div class="catalog-tab-content">
-          <SectionPanel>
-            <div class="library-card-body">
-              <span class="truncate catalog-directory" :title="directory || tr('workspaceRoot')">
-                {{ directory || tr('workspaceRoot') }}
-              </span>
-              <span class="text-muted-foreground text-xs">
-                {{ tr('readFromThisFolderSTagspaces') }}
-                <code>.ts/tsl.json</code>
-                {{ tr('clickATagToFilterFiles') }}
-              </span>
-              <Button type="button" size="sm" variant="outline" :loading="busy" @click="refresh(true)">
-                <RefreshRight />
-                {{ tr('refreshFolderTags') }}
-              </Button>
-            </div>
-          </SectionPanel>
-          <EmptyState
-            v-if="!busy && !directoryGroups.length"
-            class="catalog-empty"
-            :description="tr('noTagspacesGroupsInThisFolder')"
-          />
-          <SectionPanel v-for="(group, index) in directoryGroups" :key="groupKey(group, index)">
-            <div class="location-group">
-              <strong>{{ group.title }}</strong>
-              <div class="flex items-center flex-wrap gap-2 catalog-tags">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  v-for="item in group.children"
-                  :key="item.title"
-                  class="catalog-tag"
-                  @click="emit('query', JSON.stringify('+' + item.title))"
-                >
-                  {{ item.title }}
-                </Button>
-              </div>
-            </div>
-          </SectionPanel>
+        <EmptyState v-if="linked" :description="tr('folderLinkHint')" />
+        <div v-else class="catalog-tab-content">
+          <div class="catalog-toolbar">
+            <strong class="truncate flex-1" :title="directory || tr('workspaceRoot')">
+              {{ directory || tr('workspaceRoot') }}
+            </strong>
+            <Button size="icon-sm" variant="ghost" :loading="counting" :aria-label="tr('refreshFolderTags')"
+              :title="tr('refreshFolderTags')" @click="countTags">
+              <RefreshRight v-if="!counting" />
+            </Button>
+          </div>
+          <CheckField :model-value="recursive" class="directory-recursive" @change="changeScope">{{ tr('folderRecursive') }}</CheckField>
+          <p class="text-muted-foreground text-xs" role="status">
+            {{ countError || counts?.failed ? tr('indexFailed') : counts?.indexing ? tr('buildingSearchIndex') : tr('folderTagHint') }}
+          </p>
+          <Input v-if="(counts?.tags.length ?? 0) > 12 || tagFilter" v-model="tagFilter"
+            :placeholder="tr('filterTagNames')" :aria-label="tr('filterTagNames')" />
+          <Skeleton v-if="counting && !counts" class="h-16" />
+          <EmptyState v-else-if="!visibleCounts.length && !counts?.indexing && !counts?.failed && !countError"
+            class="catalog-empty" :description="tagFilter ? tr('noTagMatches') : tr('noFolderTags')" />
+          <div class="flex flex-wrap items-center gap-2">
+            <Button v-for="item in visibleCounts" :key="item.title" size="sm"
+              class="directory-tag max-w-full gap-2" :data-folder-tag="item.title" :title="item.title"
+              :variant="filter === folderQuery(item.title) ? 'default' : 'outline'"
+              :aria-pressed="filter === folderQuery(item.title)"
+              @click="emit('query', filter === folderQuery(item.title) ? '' : folderQuery(item.title), recursive)">
+              <span class="truncate">{{ item.title }}</span>
+              <span class="tabular-nums text-xs opacity-75">{{ item.count }}</span>
+            </Button>
+          </div>
         </div>
       </TabsContent>
 
@@ -881,6 +938,11 @@ function presets() {
                   <button :aria-pressed="personal" @click="personal = true">{{ tr('personalTags') }}</button>
                 </div>
                 <div class="flex items-center flex-wrap gap-2">
+                  <Button type="button" size="sm" variant="outline" :disabled="busy || linked"
+                    class="import-folder-groups" @click="importFolderGroups">
+                    <Upload /> {{ tr('importFolderGroups') }}
+                  </Button>
+                  <span class="text-xs text-muted-foreground w-full">{{ tr('folderGroupsSource') }} <code>.ts/tsl.json</code></span>
                   <input ref="upload" type="file" hidden accept=".json,application/json" @change="importLibrary" />
                   <Button type="button" size="sm" variant="outline" :disabled="busy" @click="upload?.click()">
                     <Upload />
@@ -935,10 +997,6 @@ function presets() {
 .catalog-filter {
   justify-self: start;
 }
-.catalog-directory {
-  min-width: 0;
-  font-weight: 650;
-}
 .catalog :deep([data-slot='accordion-content']) {
   padding-block-end: 10px;
 }
@@ -965,8 +1023,7 @@ function presets() {
   cursor: grab;
 }
 .library-card-body,
-.group-editor,
-.location-group {
+.group-editor {
   display: grid;
   align-content: start;
   gap: 8px;

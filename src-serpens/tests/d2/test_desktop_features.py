@@ -23,6 +23,9 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
     store.catalog.define_field({"name": "评分", "type": "text"})
     [entry] = store.list_entries("", 0, 10)["entries"]
     store.field(entry["id"], "评分", "17", str(uuid4()), entry["revision"])
+    (folder / "top[Work].txt").touch()
+    (folder / "sub").mkdir()
+    (folder / "sub" / "nested[Work].txt").touch()
     store.links.add(external, "", str(uuid4()))
     opened = []
     monkeypatch.setattr("tagfile.workspace.links.open_default", opened.append)
@@ -82,17 +85,28 @@ def test_external_browse_field_preview_and_geo_tag_in_the_desktop(mode, tmp_path
         close_inspector()
         click(".catalog-toggle", "标签库")
         click('[aria-label="标签库"] [role="tab"]', "目录标签", "mousedown")
-        host.wait(lambda: window.evaluate('document.querySelector(".catalog-tabs code")?.textContent === ".ts/tsl.json"'),
-                  "TagSpaces current-directory label source")
+        host.wait(lambda: window.evaluate('document.querySelector(".directory-tag")?.textContent.includes("1")'),
+                  "tag count for current folder")
+        click(".directory-tag", "Work")
+        host.wait(lambda: window.evaluate("""document.querySelectorAll('[data-pane="left"] .entry-button').length === 1
+            && !!document.querySelector('[data-pane="left"] [data-entry-path="top[Work].txt"]')"""),
+                  "filter stays within current folder")
+        click(".directory-recursive [role=checkbox]", "")
+        host.wait(lambda: window.evaluate("""document.querySelector(".directory-tag")?.textContent.includes("2")
+            && !!document.querySelector('[data-pane="left"] [data-entry-path="sub/nested[Work].txt"]')"""),
+                  "include descendants in both count and filter")
+        click(".directory-tag", "Work")
+        click('[data-pane="left"] .entry-button', "photos.txt")
         tagspaces = folder / ".ts"
         tagspaces.mkdir(exist_ok=True)
         (tagspaces / "tsl.json").write_text(json.dumps({"tagGroups": [{
             "uuid": str(uuid4()), "title": "本地分组", "children": [{"title": "本地标签"}],
         }]}, ensure_ascii=False), encoding="utf-8")
-        click('[aria-label="标签库"] button', "刷新当前目录标签")
-        host.wait(lambda: window.evaluate('document.querySelector(".location-group")?.textContent.includes("本地标签")'),
-                  "refresh the current directory's TagSpaces groups")
         click('[aria-label="标签库"] [role="tab"]', "字段与设置", "mousedown")
+        click('[aria-label="标签库"] [data-slot=accordion-trigger]', "导入与导出")
+        click('.import-folder-groups', "导入当前目录")
+        host.wait(lambda: any(group["title"] == "本地分组" for group in store.catalog.read()["groups"]),
+                  "import TagSpaces groups independently of tag usage")
         click('[aria-label="标签库"] [data-slot=accordion-trigger]', "自定义字段定义")
         click('[aria-label="标签库"] button', "评分")
         choose_option('字段类型', '数字')
