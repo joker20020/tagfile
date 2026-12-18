@@ -39,11 +39,12 @@ class _Listing:
 class WorkspaceStore:
     """Workspace metadata and a disposable index of the observed filesystem."""
 
-    def __init__(self, root: Path, workspace_id: str, actor: str, index_path: Path, *, root_identity=None):
+    def __init__(self, root: Path, workspace_id: str, actor: str, device_path: Path, *, root_identity=None):
         self.root = root
         self.workspace_id = workspace_id
         self.actor = actor
-        self.index_path = index_path
+        self.device_path = device_path
+        self.index_path = root / ".tagfile" / "search.sqlite3"
         self.root_identity = root_identity
         self._released = False
         self._lock = RLock()
@@ -78,9 +79,9 @@ class WorkspaceStore:
                 raise ValueError("请使用外部链接打开此位置。")
         return result
 
-    def _connect(self):
-        self.index_path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self.index_path)
+    def _connect_bindings(self):
+        self.device_path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(self.device_path)
         connection.execute("CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, path TEXT NOT NULL)")
         return connection
 
@@ -137,14 +138,14 @@ class WorkspaceStore:
             settings = catalog.format_for(relative, data=schema)
             _, embedded = filename_tags(path.name, delimiter=settings["delimiter"], prefix=settings["prefix"])
         alternate = []
-        description = ""
+        description = item.get("description", "")
         if sidecars and kind != "link":
             try:
                 data = Sidecar(path, directory=directory).read()
                 if isinstance(data, dict):
                     alternate = [tag["title"] for tag in data.get("tags") or []
                                  if isinstance(tag, dict) and isinstance(tag.get("title"), str)]
-                    description = data.get("description", "")
+                    description = data.get("description", description)
             except (ValueError, PermissionError, FileNotFoundError):
                 pass
         external_tags = list(dict.fromkeys([*embedded, *alternate]))
@@ -182,7 +183,7 @@ class WorkspaceStore:
                 self._snapshot_version = version
             return self._snapshot
 
-    def _walk(self, current, snapshot, recursive, check, *, indexing=False):
+    def _walk(self, current, snapshot, recursive, check, *, indexing=False, directories=None):
         pending = [current]
         while pending:
             parent = pending.pop()
@@ -190,6 +191,9 @@ class WorkspaceStore:
             try:
                 if parent != current and (parent.is_symlink() or parent.is_junction()):
                     continue
+                if directories is not None:
+                    relative = parent.relative_to(self.root).as_posix()
+                    directories["" if relative == "." else relative] = self.search.fingerprint(parent)
                 with os.scandir(parent) as iterator:
                     children = []
                     has_sidecars = False
@@ -213,9 +217,9 @@ class WorkspaceStore:
                         continue
                     folder = child.is_dir(follow_symlinks=False)
                     relative = prefix + child.name
+                    if folder and (recursive or indexing) and Path(child.path) == self.device_path.parent.parent:
+                        continue  # Never index our own device cache on a system drive.
                     if folder and recursive:
-                        if Path(child.path) == self.index_path.parent.parent:
-                            continue  # Never index our own device cache on a system drive.
                         pending.append(Path(child.path))
                     sidecars = (Path(child.path) / ".ts").is_dir() if folder else has_sidecars
                     # An ordinary untagged file needs only its relative path in the index.
@@ -235,7 +239,7 @@ class WorkspaceStore:
     def index_tree(self, directory, stamp, progress=None):
         snapshot = self.listing_snapshot(refresh=True)
         current = self._resolve(directory)
-        total, batch = 0, []
+        total, batch, directories = 0, [], {}
 
         def check():
             if self._released:
@@ -252,17 +256,18 @@ class WorkspaceStore:
             if batch:
                 self.search.write(batch, stamp=stamp)
                 batch.clear()
-        for row in self._walk(current, snapshot, True, check, indexing=True):
+        for row in self._walk(current, snapshot, True, check, indexing=True, directories=directories):
             batch.append(row)
             total += 1
             if len(batch) == 512:
                 self._internal
                 if progress:
                     progress(total, 0)
-                self.search.write(batch, stamp=stamp)
+                self.search.write(batch, stamp=stamp, directories=directories)
                 batch.clear()
-        if batch:
-            self.search.write(batch, stamp=stamp)
+                directories.clear()
+        if batch or directories:
+            self.search.write(batch, stamp=stamp, directories=directories)
         if progress:
             progress(total, total)
         return total
@@ -270,7 +275,7 @@ class WorkspaceStore:
     def _index_rows(self, rows):
         with self._lock:
             self._internal
-            with closing(self._connect()) as index, index:
+            with closing(self._connect_bindings()) as index, index:
                 index.executemany("INSERT OR REPLACE INTO files VALUES (?, ?)",
                                   [(item["id"], item["path"]) for item in rows])
 
@@ -290,7 +295,7 @@ class WorkspaceStore:
         if tokens:
             start = 0 if virtual else offset
             total, paths = self.search.find(directory, tokens, offset + limit - start, check_cancelled,
-                                            offset=start, fields=snapshot.schema["fields"])
+                                            offset=start, fields=snapshot.schema["fields"], virtual=virtual)
             for relative in paths:
                 check_cancelled()
                 try:
@@ -341,7 +346,7 @@ class WorkspaceStore:
     def entry_path(self, entry_id: str) -> Path:
         with self._lock:
             self._internal
-            with closing(self._connect()) as index:
+            with closing(self._connect_bindings()) as index:
                 row = index.execute("SELECT path FROM files WHERE id = ?", (entry_id,)).fetchone()
             if row is None:
                 raise KeyError(entry_id)
@@ -380,7 +385,7 @@ class WorkspaceStore:
             return self._commit(entry_id, operation_id, expected, {"field": name, "value": value}, source=source)
 
     def remember(self, identity, path):
-        with closing(self._connect()) as index, index:
+        with closing(self._connect_bindings()) as index, index:
             index.execute("INSERT OR REPLACE INTO files VALUES (?, ?)", (identity, path))
 
     def observe(self, path):

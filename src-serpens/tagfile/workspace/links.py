@@ -12,11 +12,11 @@ from .records import read_json, write_json
 class Links:
     def __init__(self, store):
         self.store = store
-        self.bindings = store.index_path.with_suffix(".links.json")
-        self.originals = store.index_path.with_suffix(".originals.json")
+        self.bindings = store.device_path.with_suffix(".links.json")
+        self.originals = store.device_path.with_suffix(".originals.json")
 
     def _tree_path(self, entry_id):
-        return self.store.index_path.with_suffix(".link-trees") / f"{UUID(entry_id)}.json"
+        return self.store.device_path.with_suffix(".link-trees") / f"{UUID(entry_id)}.json"
 
     def _bindings(self):
         return read_json(self.bindings) if self.bindings.exists() else {}
@@ -24,7 +24,7 @@ class Links:
     def _validate_target(self, path, kind):
         path = path.resolve(strict=True)
         state = path.stat()
-        private_root = self.store.index_path.parent.parent
+        private_root = self.store.device_path.parent.parent
         if (path.is_relative_to(self.store.root) or self.store.root.is_relative_to(path)
                 or path.is_relative_to(private_root) or private_root.is_relative_to(path)):
             raise ValueError("请选择与工作空间及 Tagfile 私有数据无重叠的外部目标")

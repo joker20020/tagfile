@@ -80,6 +80,7 @@ def test_reenrolled_device_bootstraps_without_uploading_offline_files(tmp_path):
         with pytest.raises(InterruptedError):
             b.sync(workspace, owner, progress=interrupt)
         assert [path.name for path in fresh.iterdir()] == [".tagfile"]
+        registries[1].store(workspace).search.reconcile()
         assert b.sync(workspace, owner)["bootstrapped"] is True
         assert (stale / "retired.txt").read_text(encoding="utf-8") == "offline changes"
         assert (fresh / "live.txt").read_text(encoding="utf-8") == "keep"

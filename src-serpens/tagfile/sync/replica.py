@@ -1,4 +1,5 @@
 from hashlib import file_digest
+import logging
 from pathlib import PurePosixPath
 from shutil import rmtree
 from uuid import uuid4
@@ -13,11 +14,13 @@ from .merge import merged_entries, row_from_registers
 from .transfer import BlockStore
 
 
-PORTABLE = ("path", "directory", "kind", "deleted", "sources", "content", "link")
+PORTABLE = ("path", "directory", "kind", "deleted", "sources", "content", "link", "description")
 
 
 def delta(before, after):
     result = {key: after[key] for key in PORTABLE if key in after and after[key] != before.get(key)}
+    if not before.get("description") and not after.get("description"):
+        result.pop("description", None)
     fields_before, fields_after = before.get("fields", {}), after.get("fields", {})
     for field in fields_before.keys() | fields_after.keys():
         old = [field in fields_before, fields_before.get(field)]
@@ -97,7 +100,7 @@ class Replica:
             if changes:
                 self.journal.append(record["id"], changes, operation)
             self.journal.captured.add(operation)
-        all_metadata = store._metadata(internal)
+        snapshot = store.listing_snapshot(refresh=True)
         current, _ = self.project()
         found = set()
         pending = [store.root]
@@ -118,7 +121,7 @@ class Replica:
                     validate_path(relative)
                 except ValueError:
                     continue
-                item = store._entry(path, all_metadata)
+                item = store._entry(path, snapshot.metadata, snapshot=snapshot)
                 entry = item["id"]
                 if entry in self.journal.retirements:
                     entry = str(uuid4())
@@ -271,6 +274,7 @@ class Replica:
         for id_ in sorted(pending):
             previous = self.local["physical"].pop(id_, None)
             if previous:
+                self.store.search.update({"path": previous["path"], "deleted": True})
                 try:
                     source = self._safe_target(previous["path"])
                 except (PermissionError, ValueError):
@@ -476,6 +480,7 @@ class Replica:
         physical = self.local["physical"]
         internal = self.store._internal
         before = self.store._metadata(internal)
+        changed, removed = set(), set()
         ordered = sorted(entries.values(), key=lambda row: (
             bool(row.get("deleted")),
             (-1 if row.get("deleted") else 1) * row["path"].count("/"),
@@ -497,6 +502,7 @@ class Replica:
                     del self.local["evicted"][identity]
             old = before.get(identity, {})
             portable = {key: entry[key] for key in ("id", "name", "path", "directory", "kind", "tags", "fields")}
+            portable["description"] = entry.get("description", "")
             portable["sources"] = entry.get("sources", {})
             portable["deleted"] = bool(entry.get("deleted"))
             if info and info["path"] == entry["path"]:
@@ -504,10 +510,13 @@ class Replica:
             if any(old.get(key) != value for key, value in portable.items()):
                 portable["revision"] = old.get("revision", 0) + 1
                 write_json(internal / "entries" / f"{identity}.json", portable)
-                indexed = portable if info else {**portable, "deleted": True}
-                self.store.search.update(indexed, old)
-            if not portable["deleted"]:
-                self.store.remember(identity, entry["path"])
+                changed.add(entry["path"])
+                if old and old["path"] != entry["path"]:
+                    removed.add(old["path"])
+                if portable["deleted"]:
+                    removed.add(entry["path"])
+        self.store._index_rows([row for row in ordered if not row.get("deleted")])
+        copies = []
         for conflict in conflicts:
             if conflict["property"] != "content":
                 continue
@@ -524,8 +533,19 @@ class Replica:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     self.blocks.install(manifest, path)
                     self.local["copies"][relative] = manifest["sha256"]
+                if path.is_file():
+                    copies.append({"path": relative, "directory": False})
+        # Both LAN and relay peers exchange signed path/tag/field deltas. Only publish
+        # their merged projection, including metadata-only files, after installation.
+        self.store._snapshot = None
+        self.store.search.apply_sync(ordered + copies, changed, removed)
         self.local["metadataReady"] = True
         self.save()
+        if changed and self.store.search.notify:
+            try:
+                self.store.search.notify()
+            except Exception:
+                logging.getLogger(__name__).exception("Could not refresh the window after synchronization")
 
     def report(self):
         entries, conflicts = self.project()
@@ -546,6 +566,7 @@ class Replica:
                 state = "notDownloaded"
                 pending += bool(self.selected(entry["path"], id_))
             row = {key: entry[key] for key in ("id", "name", "path", "directory", "kind", "tags", "fields")}
+            row["description"] = entry.get("description", "")
             row.update(contentState=state, revision=metadata.get(id_, {}).get("revision", 0))
             row["sources"] = entry.get("sources", {})
             if id_ in self.local["evicted"] and state == "notDownloaded":

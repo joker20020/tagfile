@@ -394,7 +394,10 @@ class SyncService:
             raise PermissionError("请向空间签发设备重新加入，并绑定新的空目录")
         internal = store._internal
         if (any(item != internal for item in store.root.iterdir())
-                or any(item.name != "workspace.json" for item in internal.iterdir())):
+                or any(item.name != "workspace.json" and
+                       not (item == store.index_path and item.is_file() and not item.is_symlink()
+                            and item.stat().st_nlink == 1)
+                       for item in internal.iterdir())):
             raise ValueError("重新加入所选目录已包含文件，请使用空目录")
 
     @staticmethod

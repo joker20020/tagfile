@@ -215,3 +215,67 @@ def test_directory_event_batch_indexes_nested_changes_only_once(store, monkeypat
     store.search.refresh(paths)
     assert visits == [directory]
     assert store.list_entries("", 0, 20, "type:dat")["total"] == 100
+
+
+def test_portable_index_reopens_on_another_device_without_a_walk(store, tmp_path, monkeypatch):
+    from contextlib import closing
+
+    row = store.list_entries("", 0, 10)["entries"][0]
+    store.tag(row["id"], "virtual machine", str(uuid4()), 0)
+    store.rescan(lambda *_: None)
+    assert store.index_path == store.root / ".tagfile" / "search.sqlite3"
+    assert store.index_path.exists()
+    assert not store.links.bindings.is_relative_to(store.root)
+    with closing(store.search.connect()) as db:
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='files'").fetchone()
+    mounted = tmp_path / "other-slot"
+    store.root.rename(mounted)
+    registry = WorkspaceRegistry(tmp_path / "other-profile")
+    reopened = registry.store(registry.open(mounted).id)
+    monkeypatch.setattr(reopened, "_walk", lambda *_a, **_kw: pytest.fail("unexpected walk"))
+    reopened.search.reconcile()
+    assert reopened.list_entries("", 0, 20, '+"virtual machine"')["total"] == 1
+    assert reopened.device_path.exists()
+    assert reopened.device_path != store.device_path
+
+
+def test_offline_changes_only_list_modified_directories(store, monkeypatch):
+    untouched = store.root / "untouched"
+    untouched.mkdir()
+    (untouched / "keep.txt").touch()
+    store.rescan(lambda *_: None)
+    changed = store.root / "VMs"
+    (changed / "new").mkdir()
+    (changed / "new" / "disk.txt").touch()
+    os.utime(changed, (1600000000, 1600000000))
+    scan, visits = os.scandir, []
+
+    def count(path):
+        if path in (store.root, changed, untouched, changed / "new"):
+            visits.append(path)
+        return scan(path)
+
+    monkeypatch.setattr(os, "scandir", count)
+    store.search.reconcile()
+    store.search.reconcile()
+    assert visits == [changed, changed / "new"]
+    assert store.list_entries("", 0, 20, "type:txt")["total"] == 2
+
+
+def test_damaged_index_recovered_and_hard_link_refused(store, tmp_path):
+    store.index_path.write_bytes(b"not a database")
+    store.search.reconcile()
+    assert store.list_entries("", 0, 20, "type:folder")["total"] == 1
+    assert list(store.index_path.parent.glob("search-*.damaged"))
+    with store.search.connect() as db:
+        db.execute("UPDATE workspace SET id=?", (str(uuid4()),))
+    db.close()
+    store.search.reconcile()
+    assert list(store.index_path.parent.glob("search-*.incompatible"))
+    other = tmp_path / "unrelated"
+    other.write_text("private")
+    store.index_path.unlink()
+    store.index_path.hardlink_to(other)
+    with pytest.raises(ValueError):
+        store.search.reconcile()
+    assert other.read_text() == "private"

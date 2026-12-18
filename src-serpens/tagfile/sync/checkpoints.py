@@ -70,6 +70,9 @@ def validate_changes(changes, entry_id, workspace_id):
             validate_catalog(key, value)
         elif key == "path":
             validate_path(value)
+        elif key == "description":
+            if not isinstance(value, str) or len(canonical(value)) > 256_000:
+                raise ValueError("同步描述格式无效或超出限制")
         elif key in {"directory", "deleted"} or key.startswith("tag:"):
             if type(value) is not bool or (key.startswith("tag:") and not 0 < len(key[4:]) <= 1024):
                 raise ValueError("同步条目格式无效")

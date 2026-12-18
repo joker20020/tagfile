@@ -34,16 +34,18 @@ def register_files(command, *, registry, device_dir, watcher, view_lock, require
             pass  # Explicit rescan remains available on unsupported volumes.
         store.search.start(notify)
 
+    def virtual_entries(workspace_id):
+        if not (device_dir / "sync" / "spaces" / workspace_id / "membership.json").is_file():
+            return ()
+        return [item for item in synchronization().status(workspace_id)["entries"]
+                if item["contentState"] == "notDownloaded"]
+
     @command("entries.list", "workspace:read", workspaceId=str, directory=str, offset=int, limit=int, query=str)
     def entries(*, scope, workspaceId, directory, offset, limit, query, context):
         with view_lock:
             store = require_workspace(context, workspaceId)
         attach_index(store, context)
-        virtual = ()
-        if (device_dir / "sync" / "spaces" / workspaceId / "membership.json").is_file():
-            virtual = [item for item in synchronization().status(workspaceId)["entries"]
-                       if item["contentState"] == "notDownloaded"]
-        page = store.list_entries(directory, offset, limit, query, virtual=virtual,
+        page = store.list_entries(directory, offset, limit, query, virtual=virtual_entries(workspaceId),
                                   check_cancelled=context.check_cancelled)
         context.check_cancelled()
         with view_lock:
@@ -64,11 +66,12 @@ def register_files(command, *, registry, device_dir, watcher, view_lock, require
                 continue
             store = registry.store(workspace_id)
             attach_index(store, context)
+            virtual = virtual_entries(workspace_id)
             next_page = 0
             while next_page is not None and next_page < offset + limit:
                 context.check_cancelled()
                 result = store.list_entries("", next_page, min(256, offset + limit - next_page), query,
-                                            check_cancelled=context.check_cancelled)
+                                            virtual=virtual, check_cancelled=context.check_cancelled)
                 indexing |= result["indexing"]
                 failed |= result["indexFailed"]
                 if next_page == 0:
