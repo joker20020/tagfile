@@ -35,7 +35,7 @@ interface IndexSummary {
   bytes: number | null
   updatedAt: number | null
   usn: keyof typeof journalLabels | null
-  job: { id: string; status: string; completed: number } | null
+  job: { id: string; status: string; completed: number; skippedNames: number } | null
 }
 
 const props = defineProps<{ workspaces: Workspace[]; busy?: boolean }>()
@@ -217,6 +217,9 @@ onUnmounted(() => {
         </dl>
         <small v-if="workspace.state === 'rebuilding' && workspace.info?.job?.completed" class="text-muted-foreground">
           {{ tr('indexProgress', { count: workspace.info.job.completed.toLocaleString(locale) }) }}
+        </small>
+        <small v-else-if="workspace.info?.job?.skippedNames" class="text-muted-foreground">
+          {{ tr('indexSkippedNames', { count: workspace.info.job.skippedNames.toLocaleString(locale) }) }}
         </small>
       </li>
     </ul>

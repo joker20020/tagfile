@@ -11,7 +11,7 @@ from tagfile.workspace.search_index import SearchIndex
 
 @pytest.mark.parametrize("mode", ["brownfield", "isolation"])
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows WebView2")
-def test_rebuild_another_workspace_from_manager(mode, tmp_path, windows_host, monkeypatch):
+def test_rebuild_another_workspace_from_manager(mode, tmp_path, windows_host, monkeypatch, request):
     device = tmp_path / "profile"
     registry = WorkspaceRegistry(device)
     active, other, removed = (tmp_path / name for name in ("primary", "other", "offline"))
@@ -20,6 +20,9 @@ def test_rebuild_another_workspace_from_manager(mode, tmp_path, windows_host, mo
     (active / "current.txt").touch()
     (other / "folder").mkdir()
     (other / "folder" / "note.md").touch()
+    invalid = other / "bad\udc6d\udc73\udc79\udc73"
+    invalid.touch()
+    request.addfinalizer(lambda: invalid.unlink(missing_ok=True))
     offline = registry.open(removed).id
     removed.rename(tmp_path / "detached")
     target = registry.open(other).id
@@ -64,6 +67,8 @@ def test_rebuild_another_workspace_from_manager(mode, tmp_path, windows_host, mo
         finally:
             resume.set()
         wait("!!" + element(row + '[data-state="ready"]'))
+        wait(element(row + "small") + "?.textContent.includes('跳过了 1 个') === true")
+        assert invalid.is_file()
         assert window.evaluate(element(row + "[data-index-count]") + ".textContent.trim()") == "2"
         assert window.evaluate("parseFloat(" + element(row + "[data-index-size]") + ".textContent) > 0")
         assert window.evaluate(element(row + "[data-index-updated]") + ".textContent.trim()") != "—"

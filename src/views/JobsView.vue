@@ -31,6 +31,7 @@ interface Job {
   total: number
   created: number
   error?: string
+  result?: { skippedNames?: number }
 }
 const props = defineProps<{ workspaceId: string }>()
 const emit = defineEmits<{ changed: []; completed: [kind: string] }>()
@@ -295,6 +296,9 @@ onUnmounted(() => {
             <div v-if="row.error">
               <span class="text-destructive text-xs">{{ row.error }}</span>
             </div>
+            <p v-if="row.kind === 'scan' && row.result?.skippedNames" class="text-muted-foreground text-xs">
+              {{ tr('indexSkippedNames', { count: row.result.skippedNames.toLocaleString(locale) }) }}
+            </p>
           </div>
           <div>
             <Progress

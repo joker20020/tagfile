@@ -24,6 +24,34 @@ def titles(data):
     return [child["title"] for group in data["groups"] for child in group["children"]]
 
 
+def test_unpaired_surrogates_do_not_abort_a_scan_or_a_watch_batch(store):
+    folder = store.root / "VMs"
+    # NTFS can contain unpaired UTF-16 code units. On POSIX, undecodable
+    # filename bytes also appear as surrogates through os.scandir.
+    bad = ".\udc6d\udc73\udc79\udc73" if os.name == "nt" else os.fsdecode(b".\xff")
+    invalid = folder / bad
+    invalid_dir = folder / (bad + "[folder]")
+    good = folder / "资料📁[项目].txt"
+    good.touch()
+    try:
+        invalid.touch()
+        invalid_dir.mkdir()
+        result = store.rescan(lambda *_: None)
+        assert result == {"entries": 2, "skippedNames": 2}
+        assert store.search.complete()
+        assert [row["name"] for row in store.list_entries("VMs", 0, 10)["entries"]] == [good.name]
+        assert store.list_entries("", 0, 10, "+项目")["total"] == 1
+        other = folder / "next.txt"
+        other.touch()
+        store.search.refresh({f"VMs/{bad}": False, f"VMs/{bad}[folder]": True, "VMs/next.txt": False})
+        assert store.list_entries("", 0, 10, "next.txt")["total"] == 1
+        assert invalid.is_file() and invalid_dir.is_dir()
+    finally:
+        invalid.unlink(missing_ok=True)
+        if invalid_dir.is_dir():
+            invalid_dir.rmdir()
+
+
 def test_auto_collect_and_restore_previously_saved_tags(store, tmp_path):
     row = store.list_entries("", 0, 10)["entries"][0]
     saved = store.tags(row["id"], ["virtual machine", "Virtual Machine"], str(uuid4()), 0)

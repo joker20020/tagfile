@@ -11,6 +11,7 @@ from time import time_ns
 from ..catalog.search import _date_match
 from ..platform import usn
 from .index_status import validate_index_path
+from .mount import is_utf8_path
 
 
 _SCHEMA = """
@@ -476,7 +477,7 @@ class SearchIndex:
                 db.execute("DELETE FROM search_state WHERE id=1")
                 if pending:
                     self._write(db, pending, stamp)
-            total = self.store.index_tree("", stamp, progress)
+            result = self.store.index_tree("", stamp, progress)
             with self.store._lock, closing(self.connect()) as db, db:
                 self.store._internal
                 db.execute("DELETE FROM search_files WHERE stamp<?", (stamp,))
@@ -485,7 +486,7 @@ class SearchIndex:
                 db.execute("INSERT OR REPLACE INTO search_state VALUES(2,?)", (time_ns(),))
                 self._save_cursor(db, cursor)
             self.failed = False
-            return {"entries": total}
+            return result
 
     def refresh(self, paths):
         """Reconcile only the affected files and newly arrived directory subtrees."""
@@ -494,6 +495,9 @@ class SearchIndex:
             snapshot = self.store.listing_snapshot(refresh=True)
             changed, removed, folders = [], [], []
             for relative, subtree in paths.items():
+                # Watch notifications bypass the directory walker, including on deletion.
+                if not is_utf8_path(relative):
+                    continue
                 # A folder move can also emit separate events for every descendant.
                 parent = relative.rpartition("/")[0]
                 while parent and not paths.get(parent):

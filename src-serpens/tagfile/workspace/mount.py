@@ -4,6 +4,18 @@ from uuid import UUID
 from .records import read_json
 
 
+def is_utf8_path(value: str) -> bool:
+    # NTFS permits unpaired surrogates. POSIX may expose undecodable bytes
+    # via surrogateescape. Never substitute characters in a file identity.
+    if value.isascii():
+        return True
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def root_identity(root):
     if root.resolve(strict=True) != root:
         raise ValueError("工作空间根目录已被重定向。")

@@ -13,7 +13,7 @@ from ..catalog.search import matches_tokens, search_tokens
 from ..platform.files import open_default, preview_text
 from .files import FileManager, list_attributes
 from .links import Links
-from .mount import verify_workspace_mount
+from .mount import is_utf8_path, verify_workspace_mount
 from .records import read_json, write_json
 from .search_index import SearchIndex
 
@@ -183,7 +183,7 @@ class WorkspaceStore:
                 self._snapshot_version = version
             return self._snapshot
 
-    def _walk(self, current, snapshot, recursive, check, *, indexing=False, directories=None):
+    def _walk(self, current, snapshot, recursive, check, *, indexing=False, directories=None, stats=None):
         pending = [current]
         while pending:
             parent = pending.pop()
@@ -199,6 +199,11 @@ class WorkspaceStore:
                     has_sidecars = False
                     for child in iterator:
                         check()
+                        # Check before queuing subtrees, generating UUIDs or batching SQLite rows.
+                        if not is_utf8_path(child.name):
+                            if stats is not None:
+                                stats["skippedNames"] = stats.get("skippedNames", 0) + 1
+                            continue
                         name = child.name.casefold()
                         if name == ".ts":
                             has_sidecars = True
@@ -239,7 +244,7 @@ class WorkspaceStore:
     def index_tree(self, directory, stamp, progress=None):
         snapshot = self.listing_snapshot(refresh=True)
         current = self._resolve(directory)
-        total, batch, directories = 0, [], {}
+        total, batch, directories, stats = 0, [], {}, {}
 
         def check():
             if self._released:
@@ -248,7 +253,7 @@ class WorkspaceStore:
         # Seed the first search immediately, even if the tagged folder is deep in a large drive.
         if not directory:
             for item in snapshot.paths.values():
-                if (item["tags"] or item["fields"]) and (self.root / item["path"]).exists():
+                if (item["tags"] or item["fields"]) and is_utf8_path(item["path"]) and (self.root / item["path"]).exists():
                     batch.append(item)
                     if len(batch) >= 512:
                         self.search.write(batch, stamp=stamp)
@@ -256,7 +261,7 @@ class WorkspaceStore:
             if batch:
                 self.search.write(batch, stamp=stamp)
                 batch.clear()
-        for row in self._walk(current, snapshot, True, check, indexing=True, directories=directories):
+        for row in self._walk(current, snapshot, True, check, indexing=True, directories=directories, stats=stats):
             batch.append(row)
             total += 1
             if len(batch) == 512:
@@ -270,7 +275,7 @@ class WorkspaceStore:
             self.search.write(batch, stamp=stamp, directories=directories)
         if progress:
             progress(total, total)
-        return total
+        return {"entries": total, **stats}
 
     def _index_rows(self, rows):
         with self._lock:

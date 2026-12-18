@@ -711,6 +711,7 @@ export default {
   indexError: 'Read error',
   indexLoading: 'Loading',
   indexProgress: '{count} scanned',
+  indexSkippedNames: 'This scan skipped {count} files or folders whose names could not be encoded in UTF-8.',
   indexRebuild: 'Rebuild index',
   indexRebuildNamed: 'Rebuild index for {name}',
   indexRebuildStarted: 'Index rebuild queued for {name}.',

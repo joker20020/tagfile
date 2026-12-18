@@ -65,6 +65,7 @@ def index_status(workspace, search=None):
         job = search.scan_job
         if job:
             result["job"] = {key: job[key] for key in ("id", "status", "completed")}
+            result["job"]["skippedNames"] = job.get("result", {}).get("skippedNames", 0)
         if job and job["status"] in {"queued", "running"}:
             result["state"] = "queued" if job["status"] == "queued" else "rebuilding"
         elif search.indexing:

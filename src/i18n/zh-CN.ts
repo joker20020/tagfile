@@ -692,6 +692,7 @@ export default {
   indexError: '读取异常',
   indexLoading: '读取中',
   indexProgress: '已扫描 {count} 项',
+  indexSkippedNames: '本次扫描跳过了 {count} 个名称无法用 UTF-8 表示的文件或文件夹。',
   indexRebuild: '重建索引',
   indexRebuildNamed: '重建「{name}」的索引',
   indexRebuildStarted: '已将「{name}」的索引重建加入后台任务。',
