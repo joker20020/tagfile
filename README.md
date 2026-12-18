@@ -9,8 +9,8 @@
 <p align="center"><strong>忘了文件名，还记得是张海边的封面图？用标签搜 <code>+海岸 +封面</code>。</strong></p>
 
 <p align="center">
-  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.9/tagfile-0.3.9-brownfield-setup.exe"><strong>下载 Windows 11 x64 版</strong></a> ·
-  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.9/tagfile-0.3.9-brownfield-amd64.deb">Ubuntu 24.04 x64</a> ·
+  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.10/tagfile-0.3.10-brownfield-setup.exe"><strong>下载 Windows 11 x64 版</strong></a> ·
+  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.10/tagfile-0.3.10-brownfield-amd64.deb">Ubuntu 24.04 x64</a> ·
   <a href="docs/examples/Coast.zip?raw=true">下载示例</a> ·
   <a href="README.en.md">English</a>
 </p>
@@ -19,7 +19,7 @@ Tagfile 是一款本地文件管理器。打开已有文件夹，给图片、笔
 
 ![Tagfile 浅色界面。搜索 +海岸 找到灯塔图和旅行笔记，下方同时显示图片预览、标签和发布状态](docs/images/preview-zh.png)
 
-**[v0.3.9 更新说明](docs/releases/v0.3.9.md)** · 大目录搜索更快，移动硬盘重新接入时按变化更新索引。
+**[v0.3.10 更新说明](docs/releases/v0.3.10.md)** · 索引更省空间，扫描中断后可以继续。新增目录标签筛选和可预览的自动清理规则。
 
 ## 亲手找回这张图
 
@@ -47,6 +47,12 @@ Tagfile 是一款本地文件管理器。打开已有文件夹，给图片、笔
 - **要挑出可交付的版本**。在详情栏预览 Markdown、图片、音频和视频，把状态、截止日期等自定义字段放进文件列表。列宽可以拖动调整。
 - **想在另一台电脑接着做**。两台 Tagfile 设备可以在局域网直连，或通过[自托管 Docker 中继](deploy/relay/README.md)连接。按目录选择下载内容，支持增量传输和断点续传。
 - **想让 AI 帮忙打标**。在文件页打开「AI 分析」，用自己配置的模型生成标签和字段建议。视频可以先选片段、预览抽帧。使用远程模型会将确认的内容发送给提供商。默认逐项采纳，也可单独授权目录自动写入。
+
+## 给大目录减负
+
+- 打开「标签库 → 目录标签」，按使用次数查看当前目录的标签。勾选「包含子目录」，再点击标签，就能在整棵目录里筛选。
+- 在「工作空间」查看索引条目数和占用空间，按需[排除开发环境目录](docs/guide.md#排除系统目录和临时文件)。排除预设默认关闭，只影响搜索和目录标签。
+- 在「自动清理」中添加旧日志或缓存规则，先扫描预览，再决定是否定时运行。也可以[导入 YAML 规则](docs/guide.md#规则库与-yaml)。默认移入回收区，永久删除需单独开启。
 
 ## 换成自己的文件夹
 

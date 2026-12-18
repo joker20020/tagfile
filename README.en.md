@@ -9,8 +9,8 @@
 <p align="center"><strong>Find files by what you remember. Try <code>+coast +cover</code> for that seaside cover photo.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.9/tagfile-0.3.9-brownfield-setup.exe"><strong>Download for Windows 11 x64</strong></a> ·
-  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.9/tagfile-0.3.9-brownfield-amd64.deb">Ubuntu 24.04 x64</a> ·
+  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.10/tagfile-0.3.10-brownfield-setup.exe"><strong>Download for Windows 11 x64</strong></a> ·
+  <a href="https://github.com/joker20020/tagfile/releases/download/v0.3.10/tagfile-0.3.10-brownfield-amd64.deb">Ubuntu 24.04 x64</a> ·
   <a href="docs/examples/Coast.zip?raw=true">Try the sample files</a> ·
   <a href="README.md">简体中文</a>
 </p>
@@ -19,7 +19,7 @@ Tagfile is a local file manager for the folders you already use. Tag photos, not
 
 ![A search for +coast in Tagfile finds a lighthouse image and the trip notes. The preview shows the image alongside its tags and publishing status.](docs/images/preview-en.png)
 
-**[What’s new in v0.3.9](https://github.com/joker20020/tagfile/releases/tag/v0.3.9)** · Faster search in large workspaces and incremental index updates when you reconnect a drive.
+**[What’s new in v0.3.10](https://github.com/joker20020/tagfile/releases/tag/v0.3.10)** · Smaller indexes, resumable scans, folder tag filters and cleanup rules you can preview.
 
 ## Find the lighthouse
 
@@ -49,6 +49,12 @@ Turn on **Dual pane**. Browse your library on the left and open your project on 
 - **Review a collection.** Preview Markdown, images, audio and video. Add status or due dates as custom fields and show them as resizable columns.
 - **Work on another computer.** Connect two Tagfile devices over a LAN or a [self-hosted Docker relay](deploy/relay/README.md). Choose which directories to download, transfer changed blocks and resume interrupted transfers.
 - **Get optional AI suggestions.** Select a file and open **AI analysis** to suggest tags and fields with your own model. For videos, choose a clip and review sampled frames. Remote models receive the content you approve. Review suggestions individually by default or authorize automatic updates for specific folders.
+
+## Manage large folders
+
+- Browse tags by frequency in the current folder. Include subfolders and click a tag to filter the entire tree.
+- Check index size and entry counts under **Workspaces**. You can opt in to excluding development folders from search and folder tags. Files stay on disk and sync settings stay the same.
+- Preview old logs and caches with **Auto cleanup** before scheduling a scan. Choose a preset or import YAML rules. Cleanup moves files to trash by default. Permanent deletion requires a separate choice for each rule.
 
 ## Bring your own folders
 
