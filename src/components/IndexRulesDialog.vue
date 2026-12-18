@@ -13,12 +13,14 @@ import { Skeleton } from '@/components/ui/skeleton'
 
 interface Rules {
   system: boolean
+  development: boolean
   directories: string[]
   patterns: string[]
 }
 
 const props = defineProps<{ workspaceId: string; name: string; running: boolean }>()
 const emit = defineEmits<{ close: []; submitted: [id: string] }>()
+const development = ref<string[]>([])
 const defaults = ref<string[]>([])
 const rules = ref<Rules>()
 const text = ref('')
@@ -32,9 +34,10 @@ const invalid = computed(() => patterns.value.length > 256 || patterns.value.som
 
 onMounted(async () => {
   try {
-    const result = await workspaceCommand<{ rules: Rules; defaults: string[] }>(props.workspaceId, 'workspace.indexRules')
+    const result = await workspaceCommand<{ rules: Rules; defaults: string[]; development: string[] }>(props.workspaceId, 'workspace.indexRules')
     defaults.value = result.defaults
-    rules.value = result.rules
+    development.value = result.development
+    rules.value = { ...result.rules, development: result.rules.development ?? false }
     text.value = result.rules.patterns.join('\n')
   } catch {
     notify('error', tr('rulesReadError'))
@@ -57,7 +60,7 @@ async function choose() {
 }
 
 function reset() {
-  rules.value = { system: true, directories: [], patterns: [] }
+  rules.value = { system: true, development: false, directories: [], patterns: [] }
   text.value = ''
 }
 
@@ -90,6 +93,10 @@ async function save() {
       <div class="grid gap-2">
         <CheckField v-model="rules.system">{{ tr('rulesSystem') }}</CheckField>
         <p class="text-xs text-muted-foreground leading-relaxed break-words">{{ defaults.join(' · ') }}</p>
+      </div>
+      <div class="grid gap-2">
+        <CheckField v-model="rules.development" class="index-development">{{ tr('rulesDevelopment') }}</CheckField>
+        <p class="text-xs text-muted-foreground leading-relaxed break-words">{{ development.join(' · ') }}</p>
       </div>
       <div class="grid gap-2 min-w-0">
         <div class="flex items-center justify-between gap-2">

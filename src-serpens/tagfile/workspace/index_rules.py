@@ -10,6 +10,7 @@ from .records import read_json, write_json
 
 SYSTEM_DIRS = ("$RECYCLE.BIN", "System Volume Information", "Windows", "Recovery",
                "$WinREAgent", ".Spotlight-V100", ".Trashes", ".fseventsd", "lost+found")
+DEVELOPMENT_DIRS = ("node_modules", ".git", ".venv", ".uv-cache", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache")
 _SYSTEM = frozenset(name.casefold() for name in SYSTEM_DIRS)
 
 
@@ -49,15 +50,23 @@ class IndexRules:
     def __init__(self, data=None):
         if data is None:
             data = {"system": True, "directories": [], "patterns": []}
-        if (not isinstance(data, dict) or set(data) != {"system", "directories", "patterns"}
+        if (not isinstance(data, dict) or set(data) - {"development"} != {"system", "directories", "patterns"}
+                or type(data.get("development", False)) is not bool
                 or not isinstance(data["system"], bool)):
             raise ValueError("索引配置无效")
         directories = _lines(data["directories"], literal=True)
         patterns = _lines(data["patterns"])
         self.data = {"system": data["system"], "directories": directories, "patterns": patterns}
+        self.development = frozenset(DEVELOPMENT_DIRS) if data.get("development") else frozenset()
+        if self.development:
+            self.data["development"] = True
         self.directories = tuple(name.casefold() for name in directories)
         self.patterns = [pattern.casefold().split("/") for pattern in patterns]
-        encoded = json.dumps([self.data, SYSTEM_DIRS], sort_keys=True).encode()
+        # Preserve existing signatures for users who did not opt in.
+        policy = [self.data, SYSTEM_DIRS]
+        if self.development:
+            policy.append(DEVELOPMENT_DIRS)
+        encoded = json.dumps(policy, sort_keys=True).encode()
         self.signature = int.from_bytes(sha256(encoded).digest()[:7], "big")
 
     @staticmethod
@@ -79,6 +88,8 @@ class IndexRules:
         if not path:
             return False
         if self.data["system"] and path.partition("/")[0].casefold() in _SYSTEM:
+            return True
+        if self.development and not self.development.isdisjoint(path.casefold().split("/")):
             return True
         if not self.directories and not self.patterns:
             return False

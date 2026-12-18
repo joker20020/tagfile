@@ -1,7 +1,7 @@
 """File browsing, search, preview and metadata commands for the current document."""
 
 from .preview import describe_preview, read_preview_chunk, thumbnail
-from .workspace.index_rules import IndexRules, SYSTEM_DIRS
+from .workspace.index_rules import DEVELOPMENT_DIRS, IndexRules, SYSTEM_DIRS
 
 
 def register_files(command, *, registry, device_dir, watcher, view_lock, require_workspace,
@@ -33,7 +33,7 @@ def register_files(command, *, registry, device_dir, watcher, view_lock, require
             watcher.watch(workspaceId, store.root, changed, refresh=store.search.refresh, ignore=device_dir)
         except OSError:
             pass  # Explicit rescan remains available on unsupported volumes.
-        store.search.start(notify)
+        store.search.start(notify, virtual_entries)
 
     def virtual_entries(workspace_id):
         if not (device_dir / "sync" / "spaces" / workspace_id / "membership.json").is_file():
@@ -45,7 +45,7 @@ def register_files(command, *, registry, device_dir, watcher, view_lock, require
     def index_rules(*, scope, workspaceId, context):
         context.check_cancelled()
         rules = registry.store(workspaceId).search.rules
-        return {"rules": rules.data, "defaults": list(SYSTEM_DIRS)}
+        return {"rules": rules.data, "defaults": list(SYSTEM_DIRS), "development": list(DEVELOPMENT_DIRS)}
 
     @command("workspace.setIndexRules", "workspace:edit", workspaceId=str, rules=dict)
     def set_rules(*, scope, workspaceId, rules, context):
@@ -60,6 +60,12 @@ def register_files(command, *, registry, device_dir, watcher, view_lock, require
         with view_lock:
             context.check_cancelled()
             return registry.store(workspaceId).search.queue_rebuild(jobs, virtual_entries)
+
+    @command("workspace.compactIndex", "workspace:edit", workspaceId=str)
+    def compact_index(*, scope, workspaceId, context):
+        with view_lock:
+            context.check_cancelled()
+            return registry.store(workspaceId).search.queue_compact(jobs)
 
     @command("entries.scan", "workspace:read", workspaceId=str)
     def scan(*, scope, workspaceId, context):

@@ -183,17 +183,27 @@ class WorkspaceStore:
                 self._snapshot_version = version
             return self._snapshot
 
-    def _walk(self, current, snapshot, recursive, check, *, indexing=False, directories=None, stats=None):
+    def _walk(self, current, snapshot, recursive, check, *, indexing=False, directories=None, stats=None, resume=None):
         pending = [current]
         while pending:
             parent = pending.pop()
             check()
+            if directories is not None and len(directories) >= 256:
+                yield None  # Flush completed and reused directories even in an empty tree.
             try:
                 if parent != current and (parent.is_symlink() or parent.is_junction()):
                     continue
                 if directories is not None:
                     relative = parent.relative_to(self.root).as_posix()
-                    directories["" if relative == "." else relative] = self.search.fingerprint(parent)
+                    key = "" if relative == "." else relative
+                    fingerprint = self.search.fingerprint(parent)
+                    if resume:
+                        known = resume.children(key, fingerprint)
+                        if known is not None:
+                            pending.extend(parent / name for name in known
+                                           if parent / name != self.device_path.parent.parent)
+                            directories[key] = fingerprint
+                            continue
                 with os.scandir(parent) as iterator:
                     children = []
                     has_sidecars = False
@@ -242,8 +252,12 @@ class WorkspaceStore:
                 except OSError:
                     continue
                 yield row
+            # Record a directory only after its final child. A mid-batch interruption
+            # must never advertise a partially indexed directory as reusable.
+            if directories is not None:
+                directories[key] = fingerprint
 
-    def index_tree(self, directory, stamp, progress=None):
+    def index_tree(self, directory, stamp, progress=None, *, resume=None):
         snapshot = self.listing_snapshot(refresh=True)
         current = self._resolve(directory)
         total, batch, directories, stats = 0, [], {}, {}
@@ -264,18 +278,23 @@ class WorkspaceStore:
             if batch:
                 self.search.write(batch, stamp=stamp)
                 batch.clear()
-        for row in self._walk(current, snapshot, True, check, indexing=True, directories=directories, stats=stats):
-            batch.append(row)
-            total += 1
-            if len(batch) == 512:
+        for row in self._walk(current, snapshot, True, check, indexing=True, directories=directories,
+                              stats=stats, resume=resume):
+            if row is not None:
+                batch.append(row)
+                total += 1
+            if row is None or len(batch) == 512:
                 self._internal
-                if progress:
-                    progress(total, 0)
-                self.search.write(batch, stamp=stamp, directories=directories)
+                self.search.write(batch, stamp=stamp, directories=directories, resume=resume)
                 batch.clear()
                 directories.clear()
+                if progress:
+                    progress(total + (resume.entries if resume else 0), 0)
         if batch or directories:
-            self.search.write(batch, stamp=stamp, directories=directories)
+            self.search.write(batch, stamp=stamp, directories=directories, resume=resume)
+        if resume:
+            total += resume.entries
+            stats["resumedDirectories"] = resume.folders
         if progress:
             progress(total, total)
         return {"entries": total, **stats}

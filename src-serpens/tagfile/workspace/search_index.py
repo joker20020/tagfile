@@ -6,28 +6,17 @@ import os
 import sqlite3
 from stat import S_ISDIR
 from threading import RLock, Thread
-from time import time_ns
+from time import monotonic, time_ns
 
 from ..catalog.search import _date_match
 from ..platform import usn
 from .index_rules import IndexRules
+from . import index_storage
 from .index_status import validate_index_path
 from .mount import is_utf8_path
 
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS search_files (
-    path TEXT PRIMARY KEY, folded TEXT NOT NULL, folder INTEGER NOT NULL,
-    extra TEXT NOT NULL, stamp INTEGER NOT NULL, parent TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS search_order ON search_files(folder DESC, folded, path);
-CREATE TABLE IF NOT EXISTS search_values (
-    path TEXT NOT NULL REFERENCES search_files(path) ON DELETE CASCADE,
-    kind TEXT NOT NULL, value TEXT NOT NULL,
-    PRIMARY KEY(path, kind, value)
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS search_filter ON search_values(kind, value, path);
-CREATE INDEX IF NOT EXISTS search_parent ON search_files(parent);
+_SCHEMA = index_storage.TABLES + index_storage.VIEWS + """
 CREATE TABLE IF NOT EXISTS search_dirs (
     path TEXT PRIMARY KEY, modified INTEGER NOT NULL, sidecar INTEGER NOT NULL,
     stamp INTEGER NOT NULL
@@ -61,30 +50,31 @@ def _scope(directory):
     return (directory + "/", directory + "0")
 
 
-def _filters(directory, tokens, fields):
+def _filters(directory, tokens, fields, *, compact=False):
     parts, args, alternatives = [], [], []
     if directory:
-        parts.append("path >= ? AND path < ?")
-        args.extend(_scope(directory))
+        parts.append("(parent=? OR (parent >= ? AND parent < ?))")
+        args.extend((directory, *_scope(directory)))
     for token in tokens:
         if token.startswith("|") and len(token) > 1:
             alternatives.append(token[1:])
         elif token.startswith(("+", "-")) and len(token) > 1:
             operator = "IN" if token[0] == "+" else "NOT IN"
-            parts.append(f"path {operator} (SELECT path FROM search_values WHERE kind='tag' AND value=?)")
+            parts.append(f"item_id {operator} (SELECT item_id FROM search_attrs WHERE kind='tag' AND value=?)")
             args.append(token[1:])
         elif token in ("untagged", "tag:untagged"):
-            parts.append("path NOT IN (SELECT path FROM search_values WHERE kind='tag')")
+            parts.append("item_id NOT IN (SELECT item_id FROM search_attrs WHERE kind='tag')")
         elif ":" in token:
             name, _, value = token.partition(":")
             if name == "date":
-                parts.append("path IN (SELECT path FROM search_values WHERE kind='tag' AND date_match(value, ?))")
+                parts.append("item_id IN (SELECT item_id FROM search_attrs WHERE kind='tag' AND date_match(value, ?))")
                 args.append(value)
             elif name == "type" and value == "folder":
                 parts.append("folder=1")
             elif name == "type":
                 suffix = "." + value.lstrip(".")
-                parts.append("substr(folded, -length(?))=?")
+                column = "folded_name" if compact else "folded"
+                parts.append(f"substr({column}, -length(?))=?")
                 args.extend((suffix, suffix))
             else:
                 keys = ["field:" + name]
@@ -93,14 +83,19 @@ def _filters(directory, tokens, fields):
                         keys.extend("field:" + alias.casefold() for alias in
                                     [definition["id"], *definition.get("aliases", [])])
                 marks = ",".join("?" for _ in keys)
-                parts.append(f"path IN (SELECT path FROM search_values WHERE kind IN ({marks}) AND value=?)")
+                parts.append(f"item_id IN (SELECT item_id FROM search_attrs WHERE kind IN ({marks}) AND value=?)")
                 args.extend((*keys, value))
+        elif compact:
+            # A plain token cannot span a path separator or the space before metadata.
+            parts.append("(parent_id IN (SELECT id FROM search_paths WHERE instr(folded,?)) "
+                         "OR instr(folded_name,?) OR instr(extra,?))")
+            args.extend((token, token, token))
         else:
             parts.append("instr(folded || ' ' || extra, ?) > 0")
             args.append(token)
     if alternatives:
         marks = ",".join("?" for _ in alternatives)
-        parts.append(f"path IN (SELECT path FROM search_values WHERE kind='tag' AND value IN ({marks}))")
+        parts.append(f"item_id IN (SELECT item_id FROM search_attrs WHERE kind='tag' AND value IN ({marks}))")
         args.extend(alternatives)
     return " AND ".join(parts) or "1", args
 
@@ -110,11 +105,14 @@ class SearchIndex:
         self.store = store
         self.rules = IndexRules.load(store)
         self._maintenance = RLock()
+        # An upgrade may take seconds. Opening a database must not block browsing unrelated files.
+        self._opening = RLock()
         self.started = False
         self.indexing = False
         self.failed = False
         self.notify = None
         self.scan_job = None
+        self.virtual_entries = None
 
     @property
     def rebuilding(self):
@@ -122,11 +120,51 @@ class SearchIndex:
         return job is not None and job["status"] in {"queued", "running"}
 
     def queue_rebuild(self, jobs, virtual_entries, rules=None):
-        """Share one background scan between the file toolbar and workspace manager."""
+        return self._queue(jobs, "scan", lambda progress: self.rebuild(progress, virtual_entries=virtual_entries), rules)
+
+    def queue_compact(self, jobs):
+        return self._queue(jobs, "index.compact", self.compact)
+
+    def compact(self, progress):
+        with self._maintenance:
+            path = self.store.index_path
+            self.store._internal
+            validate_index_path(path)
+            before = path.stat().st_size
+            with closing(self.connect(compacting=True)) as db:
+                last = monotonic()
+                interrupted = None
+
+                def check():
+                    nonlocal last, interrupted
+                    if monotonic() - last >= 0.5:
+                        try:
+                            self.store._internal
+                            progress()
+                            last = monotonic()
+                        except Exception as exc:
+                            interrupted = exc
+                            return 1
+                    return 0
+
+                db.set_progress_handler(check, 10000)
+                try:
+                    with db:
+                        index_storage.prune_paths(db)
+                    db.execute("VACUUM")
+                except sqlite3.OperationalError:
+                    if interrupted:
+                        raise interrupted
+                    raise
+            after = path.stat().st_size
+            return {"before": before, "after": after, "reclaimed": max(0, before - after)}
+
+    def _queue(self, jobs, kind, work, rules=None):
+        """Only one maintenance job may run per workspace."""
         def track(job):
             with self.store._lock:
                 self.scan_job = job
-                if job["status"] == "failed":
+                if job["status"] == "failed" and kind == "scan":
                     self.failed = True
             if job["status"] in {"completed", "failed", "cancelled"} and self.notify and not self.store._released:
                 try:
@@ -134,12 +172,9 @@ class SearchIndex:
                 except Exception:
                     logging.getLogger(__name__).exception("Index notification failed")
 
-        def scan(progress):
-            return self.rebuild(progress, virtual_entries=virtual_entries)
-
         with self.store._lock:
             self.store._internal
-            if self.rebuilding and rules is None:
+            if self.rebuilding and rules is None and self.scan_job["kind"] == kind:
                 return self.scan_job
             if self.indexing or self.rebuilding:
                 raise RuntimeError("索引正在更新，请稍后再试。")
@@ -148,7 +183,7 @@ class SearchIndex:
                 rules.save(self.store)
                 self.rules = rules
             try:
-                self.scan_job = jobs.submit(self.store.workspace_id, "scan", scan, notify=track)
+                self.scan_job = jobs.submit(self.store.workspace_id, kind, work, notify=track)
             except Exception:
                 if rules is not None:
                     self.rules = previous
@@ -171,17 +206,20 @@ class SearchIndex:
         except OSError:
             return modified, 0, ref, ""
 
-    def _open(self):
+    def _open(self, *, compacting=False):
         db = sqlite3.connect(self.store.index_path)
         try:
             db.execute("PRAGMA trusted_schema = OFF")
             db.execute("PRAGMA foreign_keys = ON")
             if not db.execute("SELECT 1 FROM sqlite_master WHERE name='workspace'").fetchone():
-                db.executescript(_SCHEMA)
                 with db:
-                    db.execute("INSERT OR IGNORE INTO workspace VALUES(?,1)", (self.store.workspace_id,))
+                    db.executescript("BEGIN IMMEDIATE; " + _SCHEMA)
+                    db.execute("INSERT OR IGNORE INTO workspace VALUES(?,2)", (self.store.workspace_id,))
                     db.execute("INSERT OR IGNORE INTO search_state VALUES(3,?)", (self.rules.signature,))
-            if db.execute("SELECT id,version FROM workspace").fetchall() != [(self.store.workspace_id, 1)]:
+            identity = db.execute("SELECT id,version FROM workspace").fetchall()
+            if identity == [(self.store.workspace_id, 1)]:
+                index_storage.upgrade(db, self.store.workspace_id, vacuum=not compacting)
+            elif identity != [(self.store.workspace_id, 2)]:
                 raise _IncompatibleIndex("搜索索引与当前工作空间或版本不匹配")
             if not db.execute("SELECT 1 FROM sqlite_master WHERE name='usn_cursor'").fetchone():
                 db.executescript(_USN_SCHEMA)
@@ -191,11 +229,14 @@ class SearchIndex:
             db.close()
             raise
 
-    def connect(self):
-        with self.store._lock:
+    def connect(self, *, compacting=False):
+        with self._opening:
             self.store._internal
             path = self.store.index_path
             validate_index_path(path)
+            if compacting:
+                # Compaction must never replace an unreadable index with an empty one.
+                return self._open(compacting=True)
             try:
                 return self._open()
             except _IncompatibleIndex:
@@ -234,21 +275,24 @@ class SearchIndex:
             where = [f"{kind}='tag'", self._visible(db, "v.path")]
             args = []
             if not recursive:
-                where.append("v.path IN (SELECT path FROM search_files WHERE parent=?)")
+                where.append("v.parent=?")
                 args.append(directory)
             elif directory:
                 where.append("v.path>=? AND v.path<?")
                 args.extend(_scope(directory))
             rows = db.execute(f"""
                 SELECT coalesce(l.title,v.value), count(*) AS uses
-                FROM search_values v LEFT JOIN search_labels l ON l.value=v.value
+                FROM (SELECT f.path,f.parent,a.kind,a.value FROM search_attrs a
+                      JOIN search_files f ON a.item_id=f.item_id) v LEFT JOIN search_labels l ON l.value=v.value
                 WHERE {" AND ".join(where)}
                 GROUP BY v.value ORDER BY uses DESC,v.value
             """, args)
             return [{"title": title, "count": count} for title, count in rows]
 
-    def write(self, rows, *, stamp=None, remove=(), directories=None):
+    def write(self, rows, *, stamp=None, remove=(), directories=None, resume=None):
         with self.store._lock, closing(self.connect()) as db, db:
+            if resume:
+                resume.publish(db, stamp)
             self._write(db, rows, stamp or time_ns(), remove, directories)
 
     def _write(self, db, rows, stamp, remove=(), directories=None):
@@ -256,9 +300,8 @@ class SearchIndex:
             directories = {p: data for p, data in directories.items() if not self.rules.excludes(p)}
         before = db.total_changes
         for path in remove:
-            for table in ("search_files", "search_dirs"):
-                db.execute(f"DELETE FROM {table} WHERE (path=? OR (path>=? AND path<?)) AND stamp<=?",
-                           (path, *_scope(path), stamp))
+            index_storage.remove_tree(db, path, stamp)
+        parents = {}
         if directories:
             db.executemany("""
                 INSERT INTO search_dirs VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET
@@ -276,22 +319,27 @@ class SearchIndex:
             fields = row.get("fields", {})
             extra = " ".join([*tags, *(str(v) for v in fields.values()), row.get("description", "")]).casefold()
             # A metadata edit made after a background scan began wins over that snapshot.
+            parent, _, name = path.rpartition("/")
+            if parent not in parents:
+                parents[parent] = index_storage.parent_id(db, parent)
             updated = db.execute("""
-                INSERT INTO search_files VALUES(?,?,?,?,?,?)
-                ON CONFLICT(path) DO UPDATE SET folded=excluded.folded, folder=excluded.folder,
+                INSERT INTO search_items(parent_id,name,folded_name,folder,extra,stamp) VALUES(?,?,?,?,?,?)
+                ON CONFLICT(parent_id,name) DO UPDATE SET folder=excluded.folder,
                     extra=excluded.extra, stamp=excluded.stamp WHERE stamp<=excluded.stamp
-            """, (path, path.casefold(), row["directory"], extra, stamp, path.rpartition("/")[0]))
-            if not updated.rowcount:
+                RETURNING id
+            """, (parents[parent], name, name.casefold(), row["directory"], extra, stamp)).fetchone()
+            if not updated:
                 continue
-            db.execute("DELETE FROM search_values WHERE path=?", (path,))
+            item_id = updated[0]
+            db.execute("DELETE FROM search_attrs WHERE item_id=?", (item_id,))
             if tags or fields:
                 if tags:
                     db.executemany("INSERT OR IGNORE INTO search_labels VALUES(?,?)",
                                    ((tag.casefold(), tag) for tag in tags))
-                values = [(path, "tag", tag.casefold()) for tag in tags]
-                values.extend((path, "field:" + key.casefold(), str(value).casefold())
+                values = [(item_id, "tag", tag.casefold()) for tag in tags]
+                values.extend((item_id, "field:" + key.casefold(), str(value).casefold())
                               for key, value in fields.items())
-                db.executemany("INSERT OR IGNORE INTO search_values VALUES(?,?,?)", values)
+                db.executemany("INSERT OR IGNORE INTO search_attrs VALUES(?,?,?)", values)
         if db.total_changes != before and (rows or remove):
             # Row 1 is the completed scan marker. Row 2 includes incremental edits
             # and deliberately excludes cursor-only writes and status reads.
@@ -311,10 +359,6 @@ class SearchIndex:
             logging.getLogger(__name__).exception("Failed to update the local search index")
 
     def find(self, directory, tokens, count, check, *, offset=0, fields=(), virtual=(), direct=False):
-        where, args = _filters(directory, tokens, fields)
-        if direct:
-            where += " AND parent=?"
-            args.append(directory)
         with closing(self.connect()) as db, db:
             def cancelled():
                 try:
@@ -326,7 +370,14 @@ class SearchIndex:
             db.set_progress_handler(cancelled, 2048)
             db.create_function("date_match", 2, lambda tag, day: _date_match(tag.upper(), day))
             db.execute("BEGIN")
-            where += " AND " + self._visible(db, "path")
+            visibility = self._visible(db, "path")
+            compact = (not directory and not direct and not virtual and visibility == "1"
+                       and all("/" not in token and " " not in token for token in tokens))
+            where, args = _filters(directory, tokens, fields, compact=compact)
+            where += " AND " + visibility
+            if direct:
+                where += " AND parent=?"
+                args.append(directory)
             try:
                 if virtual:
                     # Local download policy is authoritative for placeholders. The caller
@@ -334,23 +385,31 @@ class SearchIndex:
                     db.execute("CREATE TEMP TABLE pending(path TEXT PRIMARY KEY) WITHOUT ROWID")
                     db.executemany("INSERT OR IGNORE INTO pending VALUES(?)", ((row["path"],) for row in virtual))
                     where += " AND path NOT IN (SELECT path FROM pending)"
-                total = db.execute("SELECT count(*) FROM search_files WHERE " + where, args).fetchone()[0]
-                paths = db.execute("SELECT path FROM search_files WHERE " + where +
-                                   " ORDER BY folder DESC, folded, path LIMIT ? OFFSET ?",
-                                   (*args, count, offset)).fetchall()
+                # Keep only integer hits for this query. Counting and paging must observe
+                # the same snapshot without doing a second full substring scan.
+                source = ("(SELECT id AS item_id,parent_id,folded_name,extra,folder FROM search_items)"
+                          if compact else "search_files")
+                db.execute("CREATE TEMP TABLE hits(id INTEGER PRIMARY KEY)")
+                total = db.execute(f"INSERT INTO hits SELECT item_id FROM {source} WHERE {where}", args).rowcount
+                if offset >= total:
+                    return total, []
+                paths = db.execute("""SELECT path FROM search_files WHERE item_id IN (SELECT id FROM hits)
+                                      ORDER BY folder DESC, folded, path LIMIT ? OFFSET ?""",
+                                   (count, offset)).fetchall()
             except sqlite3.OperationalError:
                 check()
                 raise
         return total, [row[0] for row in paths]
 
-    def start(self, notify):
+    def start(self, notify, virtual_entries=None):
         """One reconciliation per attachment, while the previous index remains searchable."""
         with self.store._lock:
             self.notify = notify
+            self.virtual_entries = virtual_entries
             if self.started:
                 return
             self.started = True
-            if self.rebuilding:
+            if self.rebuilding and self.scan_job["kind"] == "scan":
                 return
             self.indexing = True
 
@@ -540,7 +599,8 @@ class SearchIndex:
             self._write(db, rows, stamp, removed, directories)
             if initial and not existing and not self.rebuilding:
                 db.execute("INSERT OR REPLACE INTO search_state VALUES(3,?)", (self.rules.signature,))
-            if not self.rebuilding and self._current_rules(db):
+            if (not self.rebuilding and self._current_rules(db)
+                    and not db.execute("SELECT 1 FROM search_state WHERE id=4").fetchone()):
                 db.execute("INSERT OR REPLACE INTO search_state VALUES(1,?)", (stamp,))
 
     def rebuild(self, progress=None, *, virtual_entries=None):
@@ -548,21 +608,37 @@ class SearchIndex:
             stamp = time_ns()
             cursor, _ = usn.read_changes(self.store.root)
             # A disk walk cannot see metadata-only files from selective sync.
+            virtual_entries = virtual_entries or self.virtual_entries
             pending = virtual_entries(self.store.workspace_id) if virtual_entries else ()
             with self.store._lock, closing(self.connect()) as db, db:
+                checkpoint = dict(db.execute("SELECT id,completed FROM search_state WHERE id IN (4,5)"))
+                since = checkpoint.get(4) if checkpoint.get(5) == self.rules.signature else None
+                db.execute("CREATE TABLE IF NOT EXISTS search_runs(stamp INTEGER PRIMARY KEY)")
                 db.execute("DELETE FROM search_state WHERE id=1")
+                if not since:
+                    db.execute("DELETE FROM search_runs")
+                db.execute("INSERT INTO search_runs VALUES(?)", (stamp,))
+                db.executemany("INSERT OR REPLACE INTO search_state VALUES(?,?)",
+                               [(4, since or stamp), (5, self.rules.signature)])
                 if pending:
                     self._write(db, pending, stamp)
-            result = self.store.index_tree("", stamp, progress)
+            if since:
+                with closing(self.connect()) as db:
+                    result = self.store.index_tree("", stamp, progress, resume=index_storage.Resume(db, since))
+            else:
+                result = self.store.index_tree("", stamp, progress)
             with self.store._lock, closing(self.connect()) as db, db:
                 self.store._internal
-                db.execute("DELETE FROM search_files WHERE stamp<?", (stamp,))
+                db.execute("DELETE FROM search_items WHERE stamp<?", (stamp,))
                 db.execute("DELETE FROM search_dirs WHERE stamp<?", (stamp,))
+                index_storage.prune_paths(db)
+                db.execute("DELETE FROM search_state WHERE id IN (4,5)")
+                db.execute("DELETE FROM search_runs")
                 db.execute("INSERT OR REPLACE INTO search_state VALUES(1,?)", (stamp,))
                 db.execute("INSERT OR REPLACE INTO search_state VALUES(2,?)", (time_ns(),))
                 db.execute("INSERT OR REPLACE INTO search_state VALUES(3,?)", (self.rules.signature,))
-                db.execute("DELETE FROM search_labels WHERE NOT EXISTS (SELECT 1 FROM search_values "
-                           "WHERE kind='tag' AND search_values.value=search_labels.value)")
+                db.execute("DELETE FROM search_labels WHERE NOT EXISTS (SELECT 1 FROM search_attrs "
+                           "WHERE kind='tag' AND search_attrs.value=search_labels.value)")
                 self._save_cursor(db, cursor)
             self.failed = False
             return result
@@ -606,6 +682,4 @@ class SearchIndex:
             return
         self.store.index_tree(relative, stamp)
         with self.store._lock, closing(self.connect()) as db, db:
-            for table in ("search_files", "search_dirs"):
-                db.execute(f"DELETE FROM {table} WHERE path>=? AND path<? AND stamp<?",
-                           (*_scope(relative), stamp))
+            index_storage.remove_tree(db, relative, stamp, descendants_only=True)

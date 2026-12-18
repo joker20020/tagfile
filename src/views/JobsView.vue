@@ -34,6 +34,8 @@ interface Job {
   created: number
   error?: string
   result?: {
+    reclaimed?: number
+    resumedDirectories?: number
     skippedNames?: number
     matched?: number
     bytes?: number
@@ -82,6 +84,10 @@ const kinds = {
   'cleanup.scan': {
     get label() { return tr('cleanScan') },
     icon: Search,
+  },
+  'index.compact': {
+    get label() { return tr('indexCompact') },
+    icon: Refresh,
   },
   scan: {
     get label() {
@@ -315,6 +321,12 @@ onUnmounted(() => {
             <div v-if="row.error">
               <span class="text-destructive text-xs">{{ row.error }}</span>
             </div>
+            <p v-if="row.kind === 'index.compact' && row.result" class="text-muted-foreground text-xs">
+              {{ tr('indexFreed', { size: fileSize(row.result.reclaimed, locale) }) }}
+            </p>
+            <p v-if="row.result?.resumedDirectories" class="text-muted-foreground text-xs">
+              {{ tr('indexResumed', { count: row.result.resumedDirectories }) }}
+            </p>
             <p v-if="row.kind === 'scan' && row.result?.skippedNames" class="text-muted-foreground text-xs">
               {{ tr('indexSkippedNames', { count: row.result.skippedNames.toLocaleString(locale) }) }}
             </p>

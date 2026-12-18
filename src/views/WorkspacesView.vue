@@ -22,7 +22,7 @@ interface Workspace {
 const stateLabels = {
   loading: 'indexLoading', offline: 'offline', missing: 'indexMissing', partial: 'indexPartial',
   ready: 'indexReady', error: 'indexError', failed: 'taskFailed', queued: 'queued',
-  updating: 'indexUpdating', rebuilding: 'indexRebuilding',
+  compacting: 'indexCompacting', updating: 'indexUpdating', rebuilding: 'indexRebuilding',
 } as const
 
 const journalLabels = {
@@ -37,7 +37,8 @@ interface IndexSummary {
   bytes: number | null
   updatedAt: number | null
   usn: keyof typeof journalLabels | null
-  job: { id: string; status: string; completed: number; skippedNames: number } | null
+  resumable?: boolean
+  job: { id: string; kind: string; reclaimed: number; status: string; completed: number; skippedNames: number } | null
   cleanup?: { mode: string; next: number | null; active: boolean } | null
 }
 
@@ -55,7 +56,7 @@ const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateSt
 const rows = computed(() => props.workspaces.map((space) => {
   const info = space.available ? indexes.value[space.id] : undefined
   const state = !space.available ? 'offline' : info?.state ?? (readFailed.value ? 'error' : 'loading')
-  const running = ['queued', 'rebuilding', 'updating'].includes(state)
+  const running = ['queued', 'rebuilding', 'updating', 'compacting'].includes(state)
   return { ...space, info, state, running }
 }))
 
@@ -97,6 +98,11 @@ async function refreshIndexes() {
       submitted.delete(workspaceId)
       const name = props.workspaces.find((entry) => entry.id === workspaceId)?.name
       if (!name) continue
+      if (job.kind === 'index.compact') {
+        if (job.status === 'completed') notify('success', tr('indexCompacted', { name, size: fileSize(job.reclaimed, locale.value) }))
+        if (job.status === 'failed') notify('error', tr('indexCompactFailed', { name }))
+        continue
+      }
       if (job.status === 'completed') notify('success', tr('indexRebuildCompleted', { name }))
       if (job.status === 'failed') notify('error', tr('indexRebuildFailed', { name }))
     }
@@ -114,15 +120,15 @@ async function refreshIndexes() {
   }
 }
 
-async function rebuild(space: Workspace) {
+async function maintain(space: Workspace, compact = false) {
   if (!space.available || pending.value.has(space.id)) return
   pending.value.add(space.id)
   try {
-    const job = await workspaceCommand<{ id: string }>(space.id, 'workspace.rebuildIndex')
+    const job = await workspaceCommand<{ id: string }>(space.id, compact ? 'workspace.compactIndex' : 'workspace.rebuildIndex')
     submitted.set(space.id, job.id)
-    notify('info', tr('indexRebuildStarted', { name: space.name }))
+    notify('info', tr(compact ? 'indexCompacting' : 'indexRebuildStarted', { name: space.name }))
   } catch {
-    notify('error', tr('indexRebuildFailed', { name: space.name }))
+    notify('error', tr(compact ? 'indexCompactFailed' : 'indexRebuildFailed', { name: space.name }))
   } finally {
     await refreshIndexes()
     pending.value.delete(space.id)
@@ -190,12 +196,18 @@ onUnmounted(() => {
             variant="outline"
             class="index-rebuild"
             :disabled="busy || workspace.running || workspace.state === 'loading'"
-            :loading="pending.has(workspace.id) || workspace.running"
-            :aria-label="tr('indexRebuildNamed', { name: workspace.name })"
-            @click="rebuild(workspace)"
+            :loading="workspace.running && workspace.state !== 'compacting'"
+            :aria-label="workspace.info?.resumable && !workspace.running ? tr('indexResume') + ' · ' + workspace.name : tr('indexRebuildNamed', { name: workspace.name })"
+            @click="maintain(workspace)"
           >
             <Database v-if="!pending.has(workspace.id) && !workspace.running" />
-            {{ tr('indexRebuild') }}
+            {{ tr(workspace.info?.resumable && !workspace.running ? 'indexResume' : 'indexRebuild') }}
+          </Button>
+          <Button v-if="workspace.available && workspace.info?.bytes" type="button" size="sm" variant="outline"
+            class="index-compact" :disabled="busy || workspace.running || pending.has(workspace.id) || workspace.state === 'error'"
+            :aria-label="tr('indexCompact') + ' · ' + workspace.name" :title="tr('indexCompactHint')"
+            :loading="workspace.state === 'compacting'" @click="maintain(workspace, true)">
+            {{ tr('indexCompact') }}
           </Button>
           <Button
             class="text-destructive"
@@ -239,6 +251,9 @@ onUnmounted(() => {
         </dl>
         <small v-if="workspace.state === 'rebuilding' && workspace.info?.job?.completed" class="text-muted-foreground">
           {{ tr('indexProgress', { count: workspace.info.job.completed.toLocaleString(locale) }) }}
+        </small>
+        <small v-else-if="workspace.info?.job?.kind === 'index.compact' && workspace.info.job.status === 'completed'" class="text-muted-foreground index-reclaimed">
+          {{ tr('indexFreed', { size: fileSize(workspace.info.job.reclaimed, locale) }) }}
         </small>
         <small v-else-if="workspace.info?.job?.skippedNames" class="text-muted-foreground">
           {{ tr('indexSkippedNames', { count: workspace.info.job.skippedNames.toLocaleString(locale) }) }}
