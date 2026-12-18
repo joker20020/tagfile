@@ -7,6 +7,7 @@ import { notify } from '@/services/notify'
 import { workspaceCommand } from '@/services/workspace'
 import EmptyState from '@/components/desktop/EmptyState.vue'
 import IndexRulesDialog from '@/components/IndexRulesDialog.vue'
+import CleanupDialog from '@/components/CleanupDialog.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Database, HardDrive, RefreshCw } from '@lucide/vue'
@@ -37,6 +38,7 @@ interface IndexSummary {
   updatedAt: number | null
   usn: keyof typeof journalLabels | null
   job: { id: string; status: string; completed: number; skippedNames: number } | null
+  cleanup?: { mode: string; next: number | null; active: boolean } | null
 }
 
 const props = defineProps<{ workspaces: Workspace[]; busy?: boolean }>()
@@ -58,6 +60,8 @@ const rows = computed(() => props.workspaces.map((space) => {
 }))
 
 const editing = ref('')
+const cleaning = ref('')
+const cleanupTarget = computed(() => rows.value.find(row => row.id === cleaning.value && row.available))
 const target = computed(() => rows.value.find(row => row.id === editing.value && row.available))
 function submittedRules(id: string) {
   if (!target.value) return
@@ -160,6 +164,10 @@ onUnmounted(() => {
           </span>
         </div>
         <div class="workspace-settings-actions">
+          <Button v-if="workspace.available" type="button" size="sm" variant="outline" class="workspace-cleanup"
+            :disabled="busy" :aria-label="tr('cleanTitle') + ' · ' + workspace.name" @click="cleaning = workspace.id">
+            {{ tr('cleanTitle') }}
+          </Button>
           <Button v-if="workspace.available" type="button" size="sm" variant="outline" class="index-rules"
             :disabled="busy" :aria-label="tr('indexRules') + ' · ' + workspace.name" @click="editing = workspace.id">
             {{ tr('indexRules') }}
@@ -235,10 +243,17 @@ onUnmounted(() => {
         <small v-else-if="workspace.info?.job?.skippedNames" class="text-muted-foreground">
           {{ tr('indexSkippedNames', { count: workspace.info.job.skippedNames.toLocaleString(locale) }) }}
         </small>
+        <small v-if="workspace.info?.cleanup?.active || workspace.info?.cleanup?.next"
+          class="text-muted-foreground basis-full">
+          {{ tr(workspace.info.cleanup.mode === 'clean' ? 'cleanAuto' : workspace.info.cleanup.mode === 'scan' ? 'cleanScanOnly' : 'cleanTitle') }}
+          · {{ workspace.info.cleanup.active ? tr('running') : tr('cleanNext', { time: dateFormat.format(workspace.info.cleanup.next! * 1000) }) }}
+        </small>
       </li>
     </ul>
     <IndexRulesDialog v-if="target" :key="target.id" :workspace-id="target.id" :name="target.name"
       :running="target.running || pending.has(target.id)" @close="editing = ''" @submitted="submittedRules" />
+    <CleanupDialog v-if="cleanupTarget" :key="cleanupTarget.id" :workspace-id="cleanupTarget.id"
+      :name="cleanupTarget.name" :path="cleanupTarget.path" @close="cleaning = ''" @changed="refreshIndexes" />
   </section>
 </template>
 

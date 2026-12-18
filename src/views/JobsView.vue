@@ -21,6 +21,7 @@ import {
   Search,
 } from '@lucide/vue'
 import { workspaceCommand } from '../services/workspace'
+import { fileSize } from '@/lib/fileColumns'
 import { notify } from '../services/notify'
 
 interface Job {
@@ -31,7 +32,7 @@ interface Job {
   total: number
   created: number
   error?: string
-  result?: { skippedNames?: number }
+  result?: { skippedNames?: number; matched?: number; bytes?: number; deleted?: number; recycled?: number; deletedBytes?: number; skipped?: number }
 }
 const props = defineProps<{ workspaceId: string }>()
 const emit = defineEmits<{ changed: []; completed: [kind: string] }>()
@@ -64,6 +65,14 @@ const statuses: Record<string, string> = {
   },
 }
 const kinds = {
+  cleanup: {
+    get label() { return tr('cleanTitle') },
+    icon: Box,
+  },
+  'cleanup.scan': {
+    get label() { return tr('cleanScan') },
+    icon: Search,
+  },
   scan: {
     get label() {
       return tr('folderScan')
@@ -298,6 +307,12 @@ onUnmounted(() => {
             </div>
             <p v-if="row.kind === 'scan' && row.result?.skippedNames" class="text-muted-foreground text-xs">
               {{ tr('indexSkippedNames', { count: row.result.skippedNames.toLocaleString(locale) }) }}
+            </p>
+            <p v-if="row.kind === 'cleanup.scan' && row.result" class="text-muted-foreground text-xs">
+              {{ tr('cleanMatches', { count: row.result.matched, size: fileSize(row.result.bytes, locale) }) }}
+            </p>
+            <p v-if="row.kind === 'cleanup' && row.result" class="text-muted-foreground text-xs">
+              {{ tr('cleanReport', { trash: row.result.recycled, deleted: row.result.deleted, size: fileSize(row.result.deletedBytes, locale), skipped: row.result.skipped }) }}
             </p>
           </div>
           <div>

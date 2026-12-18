@@ -167,7 +167,7 @@ class FileManager:
             write_json(intent, {**state, "status": "complete", "result": row})
             return row
 
-    def _move(self, action, entry_id, relative, operation, *, progress=lambda: None):
+    def _move(self, action, entry_id, relative, operation, *, progress=lambda: None, guard=None):
         store = self.store
         with store._lock:
             internal = store._internal
@@ -217,6 +217,8 @@ class FileManager:
             elif source.exists():
                 if target.exists():
                     raise FileExistsError(target)
+                if guard:
+                    guard(source, before)
                 source.rename(target)
             elif not target.exists() or _identity(target)[:2] != state.get("sourceIdentity", [])[:2]:
                 raise FileNotFoundError(source)
@@ -246,13 +248,13 @@ class FileManager:
     def copy(self, entry_id, relative, operation):
         return self._move("copy", entry_id, relative, operation)
 
-    def recycle(self, entry_id, operation):
-        return self._move("recycle", entry_id, "", operation)
+    def recycle(self, entry_id, operation, *, guard=None):
+        return self._move("recycle", entry_id, "", operation, guard=guard)
 
     def restore(self, entry_id, operation):
         return self._move("restore", entry_id, "", operation)
 
-    def purge(self, entry_id, operation):
+    def purge(self, entry_id, operation, *, expected=None):
         store = self.store
         with store._lock:
             request = {"action": "purge", "entry": entry_id}
@@ -265,6 +267,10 @@ class FileManager:
                 row = store._metadata(store._internal).get(entry_id)
                 if not row or not row.get("deleted") or not target.exists():
                     raise ValueError("条目不在本机回收区")
+                if expected is not None:
+                    if target.is_symlink() or not target.is_file() or target.stat().st_nlink != 1 or _identity(target) != expected:
+                        raise ValueError("清理对象已改变")
+                    state["expected"] = expected
                 inventory(target)
                 state.update(status="purging", directory=row["directory"], identity=_identity(target)[:2])
                 write_json(intent, state)
@@ -275,14 +281,16 @@ class FileManager:
                     raise ValueError("回收区伴随文件已被重定向")
             if state["status"] == "purging":
                 if target.exists():
-                    if staging.exists() or _identity(target)[:2] != state["identity"]:
+                    if (staging.exists() or _identity(target)[:2] != state["identity"]
+                            or "expected" in state and _identity(target) != state["expected"]):
                         raise ValueError("回收区条目已改变")
                     staging.parent.mkdir(parents=True, exist_ok=True)
                     target.rename(staging)
                 state["status"] = "retired"
                 write_json(intent, state)
             if staging.exists():
-                if _identity(staging)[:2] != state["identity"]:
+                if (_identity(staging)[:2] != state["identity"]
+                        or "expected" in state and _identity(staging) != state["expected"]):
                     raise ValueError("待删除内容已改变")
                 inventory(staging)
                 if staging.is_dir():

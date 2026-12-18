@@ -3,6 +3,7 @@ from weakref import WeakKeyDictionary
 
 from serpens import App
 
+from .cleanup_service import register_cleanup
 from .desktop_settings import register_tray_settings
 from .file_commands import register_files
 from .integrations import register_integrations
@@ -83,6 +84,8 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
         return app.command(command_name, permission=permission, scope="scope",
                            params={"scope": str, **params}, with_context=True)
 
+    cleanup = register_cleanup(command, registry, jobs)
+
     def selected_sync(context):
         return local_sync if context.window is None else sync_views.get(context.window)
 
@@ -152,7 +155,7 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
     @command("workspace.indexes", "workspace:read")
     def indexes(*, scope, context):
         context.check_cancelled()
-        return registry.index_statuses()
+        return [{**row, "cleanup": cleanup.summary(row["workspaceId"])} for row in registry.index_statuses()]
 
     @app.command(
         "workspace.chooseExclusion", permission="workspace:choose", scope="action",
@@ -248,6 +251,8 @@ def create_app(*, pick_folder=None, device_dir=None) -> App:
         with view_lock:
             slots = panes(context)
             context.check_cancelled()
+            registry.get(workspaceId)
+            cleanup.forget(workspaceId)
             registry.forget(workspaceId)
             if selected_sync(context) == workspaceId:
                 set_sync(context, "")
